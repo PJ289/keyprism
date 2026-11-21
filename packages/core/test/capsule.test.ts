@@ -4,12 +4,14 @@ import {
   decodeCapsule,
   encodeCapsule,
   openCapsuleFromBytes,
+  openCapsuleWithTypedCombination,
   openCapsuleFromPrintPayload,
   openCapsuleFromQrPayload,
   decodeQrPayload,
   CapsuleFormatError,
 } from "../src/capsule.js";
 import { WrongCombinationError } from "../src/crypto.js";
+import { buildCustomCombination, generateDicewareCombination } from "../src/combo.js";
 import { Crc16MismatchError } from "../src/codec/crc16.js";
 import { splitIntoQrChunks, QrChunkCollector } from "../src/codec/qrChunk.js";
 
@@ -133,5 +135,45 @@ describe("capsule end-to-end", () => {
     const c2 = await createCapsule({ secret: SECRET, combination: COMBO });
     expect(c1.data.salt).not.toEqual(c2.data.salt);
     expect(c1.qrPayload).not.toEqual(c2.qrPayload);
+  });
+});
+
+describe("openCapsuleWithTypedCombination", () => {
+  it("abre una cápsula diceware tecleada con mayúscula inicial, sin tildes y espacio final", async () => {
+    const { combination } = await generateDicewareCombination();
+    const created = await createCapsule({ secret: SECRET, combination });
+    const sloppy =
+      combination[0]!.toUpperCase() +
+      combination.slice(1).normalize("NFD").replace(/[\u0300-\u036f]/g, "") +
+      " ";
+    const opened = await openCapsuleWithTypedCombination(created.rawBytes, sloppy);
+    expect(new TextDecoder().decode(opened)).toBe(new TextDecoder().decode(SECRET));
+  });
+
+  it("abre una frase propia con mayúsculas aunque forme un mnemonic válido", async () => {
+    // Peor caso de la canonicalización: la forma «corregida» deriva otra
+    // clave y tiene que caer al segundo candidato.
+    const { combination } = await generateDicewareCombination();
+    const capitalized = combination
+      .split(" ")
+      .map((w) => w[0]!.toUpperCase() + w.slice(1))
+      .join(" ");
+    const created = await createCapsule({ secret: SECRET, combination: capitalized });
+    const opened = await openCapsuleWithTypedCombination(created.rawBytes, `${capitalized}  `);
+    expect(new TextDecoder().decode(opened)).toBe(new TextDecoder().decode(SECRET));
+  });
+
+  it("abre una frase propia con relleno tecleada con espacios en los extremos", async () => {
+    const { combination } = await buildCustomCombination("mi frase");
+    const created = await createCapsule({ secret: SECRET, combination });
+    const opened = await openCapsuleWithTypedCombination(created.rawBytes, ` ${combination}\n`);
+    expect(new TextDecoder().decode(opened)).toBe(new TextDecoder().decode(SECRET));
+  });
+
+  it("sigue rechazando una combinación incorrecta", async () => {
+    const created = await createCapsule({ secret: SECRET, combination: COMBO });
+    await expect(
+      openCapsuleWithTypedCombination(created.rawBytes, "otra cosa")
+    ).rejects.toBeInstanceOf(WrongCombinationError);
   });
 });

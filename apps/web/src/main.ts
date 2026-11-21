@@ -4,6 +4,8 @@ import { renderDecryptView } from "./views/decryptView.js";
 
 type Tab = "crear" | "descifrar";
 
+let cleanupView: (() => void) | null = null;
+
 function currentTab(): Tab {
   return window.location.hash === "#descifrar" ? "descifrar" : "crear";
 }
@@ -11,6 +13,8 @@ function currentTab(): Tab {
 function render(): void {
   const app = document.getElementById("app");
   if (!app) return;
+  cleanupView?.();
+  cleanupView = null;
   clear(app);
 
   const tab = currentTab();
@@ -37,7 +41,7 @@ function render(): void {
   );
 
   if (tab === "crear") renderCreateView(view);
-  else renderDecryptView(view);
+  else cleanupView = renderDecryptView(view);
 }
 
 window.addEventListener("hashchange", render);

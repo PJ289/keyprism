@@ -17,6 +17,7 @@
 import {
   KDF_PROFILES,
   KdfProfileName,
+  WrongCombinationError,
   aeadDecrypt,
   aeadEncrypt,
   deriveKey,
@@ -24,6 +25,7 @@ import {
   generateSalt,
 } from "./crypto.js";
 import { appendCrc16, verifyAndStripCrc16 } from "./codec/crc16.js";
+import { combinationCandidates } from "./combo.js";
 import { base45Decode, base45Encode } from "./codec/base45.js";
 import { base32Decode, base32Encode, formatForPrint } from "./codec/base32Crockford.js";
 
@@ -198,6 +200,27 @@ export async function openCapsuleFromBytes(
   });
   const aad = new TextEncoder().encode(data.label);
   return aeadDecrypt(key, data.nonce, data.ciphertext, aad);
+}
+
+/**
+ * Como `openCapsuleFromBytes`, pero con la combinación tal como la teclea
+ * una persona: prueba las formas de `combinationCandidates` en orden. Solo
+ * cuesta un Argon2id extra cuando la primera falla y había otra forma.
+ */
+export async function openCapsuleWithTypedCombination(
+  rawBytes: Uint8Array,
+  typed: string
+): Promise<Uint8Array> {
+  let lastError: unknown = new WrongCombinationError();
+  for (const candidate of combinationCandidates(typed)) {
+    try {
+      return await openCapsuleFromBytes(rawBytes, candidate);
+    } catch (err) {
+      if (!(err instanceof WrongCombinationError)) throw err;
+      lastError = err;
+    }
+  }
+  throw lastError;
 }
 
 /** Decodifica un texto Base45 (QR, ya reensamblado si venía en varios

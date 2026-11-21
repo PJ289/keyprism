@@ -54,21 +54,76 @@ export function isValidDicewareCombination(combination: string): boolean {
 }
 
 /**
- * Estimación heurística y aproximada de la entropía de una frase escrita a
- * mano: tamaño de alfabeto usado × longitud. No modela ataques de
- * diccionario ni patrones habituales (no sustituye a algo como zxcvbn) —
- * solo decide cuántas palabras aleatorias de relleno hacen falta.
+ * Lo máximo que puede aportar cada palabra escrita por el usuario. Sin un
+ * diccionario no se distingue «perro» de «Xk9#mQ2!», y medir por caracteres
+ * daba más de 80 bits a «aaaaaaaaaaaaaaaaaa» o «Password1234567», que caen
+ * en segundos ante un ataque de diccionario. Una frase natural en español
+ * tiene pocos bits por palabra, así que se cuenta poco y se deja que el
+ * relleno aleatorio (11 bits por palabra) ponga casi toda la entropía.
+ */
+const MAX_BITS_PER_USER_WORD = 6;
+
+function tokenCharsetBits(token: string): number {
+  let charsetSize = 0;
+  if (/[a-záéíóúñü]/.test(token)) charsetSize += 26;
+  if (/[A-ZÁÉÍÓÚÑÜ]/.test(token)) charsetSize += 26;
+  if (/[0-9]/.test(token)) charsetSize += 10;
+  if (/[^a-zA-Z0-9áéíóúñüÁÉÍÓÚÑÜ]/.test(token)) charsetSize += 33;
+  return token.length * Math.log2(Math.max(charsetSize, 2));
+}
+
+/**
+ * Estimación deliberadamente pesimista de la entropía de una frase escrita
+ * a mano: cada palabra distinta aporta como mucho `MAX_BITS_PER_USER_WORD`
+ * y las repetidas no suman. Solo decide cuántas palabras aleatorias de
+ * relleno hacen falta; no sustituye a algo como zxcvbn.
  */
 export function estimateCustomPhraseEntropyBits(phrase: string): number {
-  const trimmed = phrase.trim();
-  if (trimmed.length === 0) return 0;
-  let charsetSize = 0;
-  if (/[a-záéíóúñü]/i.test(trimmed)) charsetSize += 26;
-  if (/[A-ZÁÉÍÓÚÑÜ]/.test(trimmed)) charsetSize += 26;
-  if (/[0-9]/.test(trimmed)) charsetSize += 10;
-  if (/[^a-zA-Z0-9áéíóúñüÁÉÍÓÚÑÜ\s]/.test(trimmed)) charsetSize += 33;
-  charsetSize = Math.max(charsetSize, 2);
-  return trimmed.length * Math.log2(charsetSize);
+  const tokens = phrase.trim().split(/\s+/).filter(Boolean);
+  const seen = new Set<string>();
+  let bits = 0;
+  for (const token of tokens) {
+    const key = token.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    bits += Math.min(tokenCharsetBits(token), MAX_BITS_PER_USER_WORD);
+  }
+  return bits;
+}
+
+function stripAccents(word: string): string {
+  return word.normalize("NFD").replace(/[̀-ͯ]/g, "");
+}
+
+// Las 2048 palabras siguen siendo únicas sin tildes ni ñ (comprobado), así
+// que «abaco» identifica sin ambigüedad a «ábaco».
+const CANONICAL_BY_BARE_WORD = new Map(
+  spanishWordlist.map((w) => [stripAccents(w), w] as const)
+);
+
+/**
+ * Formas de lo tecleado al descifrar que merece la pena probar, en orden.
+ * Primero, si es un mnemonic válido una vez corregidas mayúsculas, tildes y
+ * espacios, su forma canónica (la que se generó). Después, lo tecleado sin
+ * espacios en los extremos, que es como se guarda una frase propia: no se
+ * puede canonicalizar a ciegas porque una frase propia con mayúsculas que
+ * por azar forme un mnemonic válido derivaría otra clave.
+ */
+export function combinationCandidates(input: string): string[] {
+  const trimmed = input.trim();
+  const candidates: string[] = [];
+  const words = trimmed.toLowerCase().split(/\s+/);
+  if (words.length >= 12) {
+    const canonical = words.map((w) => CANONICAL_BY_BARE_WORD.get(stripAccents(w)));
+    if (canonical.every((w): w is string => w !== undefined)) {
+      const mnemonic = canonical.join(" ");
+      if (validateMnemonic(mnemonic, spanishWordlist)) candidates.push(mnemonic);
+    }
+  }
+  if (!candidates.some((c) => c.normalize("NFC") === trimmed.normalize("NFC"))) {
+    candidates.push(trimmed);
+  }
+  return candidates;
 }
 
 async function randomWords(count: number): Promise<string[]> {

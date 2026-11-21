@@ -6,8 +6,9 @@ import {
   QrChunkCollector,
   QrChunkError,
   WrongCombinationError,
+  combinationCandidates,
   decodeQrPayload,
-  openCapsuleFromBytes,
+  openCapsuleWithTypedCombination,
   verifyChecksumDisplay,
 } from "@keyprism/core";
 import { el, clear, stepCard, formField, orDivider } from "../lib/dom.js";
@@ -31,7 +32,10 @@ function friendlyError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function renderDecryptView(container: HTMLElement): void {
+/** Devuelve la limpieza que hay que llamar al salir de la vista: apaga la
+ * cámara y los temporizadores, que si no siguen vivos tras cambiar de
+ * pestaña (el DOM se vacía, pero el MediaStream no se entera). */
+export function renderDecryptView(container: HTMLElement): () => void {
   clear(container);
 
   let assembledBytes: Uint8Array | null = null;
@@ -231,7 +235,16 @@ export function renderDecryptView(container: HTMLElement): void {
   ]);
 
   // --- Combinación + checksum opcional --------------------------------------
-  const comboInput = el("input", { type: "password", placeholder: "Combinación maestra" });
+  // Sin autocapitalize, el teclado del móvil pone en mayúscula la primera
+  // palabra en cuanto se pulsa «Mostrar» (input de texto).
+  const comboInput = el("input", {
+    type: "password",
+    placeholder: "Combinación maestra",
+    autocapitalize: "off",
+    autocorrect: "off",
+    autocomplete: "off",
+    spellcheck: "false",
+  });
   const toggleComboBtn = el(
     "button",
     {
@@ -255,7 +268,10 @@ export function renderDecryptView(container: HTMLElement): void {
         const combo = (comboInput as HTMLInputElement).value;
         const check = (checksumInput as HTMLInputElement).value;
         if (!combo || !check) return;
-        const ok = await verifyChecksumDisplay(combo, check);
+        let ok = false;
+        for (const candidate of combinationCandidates(combo)) {
+          if (await verifyChecksumDisplay(candidate, check)) ok = true;
+        }
         checksumStatus.set(
           ok ? "success" : "warning",
           ok
@@ -291,7 +307,7 @@ export function renderDecryptView(container: HTMLElement): void {
         decryptBtn.setAttribute("disabled", "");
         decryptStatus.set("info", "Derivando clave (Argon2id)...");
         try {
-          const secret = await openCapsuleFromBytes(assembledBytes, combo);
+          const secret = await openCapsuleWithTypedCombination(assembledBytes, combo);
           showSecret(secret);
           decryptStatus.clear();
         } catch (err) {
@@ -343,6 +359,7 @@ export function renderDecryptView(container: HTMLElement): void {
 
     if (clearTimer) clearTimeout(clearTimer);
     clearTimer = setTimeout(() => {
+      clearTimer = null;
       clear(resultBox);
       resultBox.append(
         el("div", { class: "card-body" }, [
@@ -355,6 +372,15 @@ export function renderDecryptView(container: HTMLElement): void {
 
   const decryptCard = stepCard("✓", "Descifrar", [decryptBtn, decryptStatus.element]);
 
+  function onVisibilityChange(): void {
+    if (document.visibilityState === "hidden" && scanner) {
+      stopScanning();
+      scanStatus.set("info", "Cámara detenida al salir de la página. Vuelve a pulsar «Cámara en vivo».");
+    }
+  }
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pagehide", stopScanning);
+
   container.append(
     el("h2", { class: "view-title" }, ["🔓 Descifrar"]),
     scanCard,
@@ -363,4 +389,12 @@ export function renderDecryptView(container: HTMLElement): void {
     decryptCard,
     resultBox
   );
+
+  return () => {
+    stopScanning();
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("pagehide", stopScanning);
+    if (clearTimer) clearTimeout(clearTimer);
+    clearTimer = null;
+  };
 }

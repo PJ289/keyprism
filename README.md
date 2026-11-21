@@ -55,9 +55,19 @@ apps/web/        PWA (Vite): flujo de creación, flujo de descifrado
 - **Combinación maestra**: mnemonic tipo diceware/BIP39 en español (12
   palabras, ~128 bits) por defecto, o una frase propia con relleno
   automático de palabras aleatorias hasta cubrir un suelo de ~80 bits de
-  entropía estimada. Ambos modos generan un código corto de verificación
+  entropía estimada. La estimación de la frase propia es pesimista a
+  propósito: cada palabra distinta cuenta como mucho 6 bits y las
+  repetidas no suman, porque sin diccionario no se distingue una palabra
+  corriente de una cadena aleatoria. En la práctica casi toda frase propia
+  recibe relleno. Ambos modos generan un código corto de verificación
   (no es un control de seguridad, solo detecta erratas de transcripción
   antes de lanzar el KDF).
+- **Combinación tecleada al descifrar**: si lo escrito es un mnemonic
+  válido una vez corregidas mayúsculas, tildes (`abaco` → `ábaco`) y
+  espacios, se prueba primero esa forma canónica; si falla, lo tecleado
+  sin espacios en los extremos. Lo segundo cubre una frase propia con
+  mayúsculas que por azar forme un mnemonic válido, y solo cuesta un
+  Argon2id extra cuando la combinación es incorrecta.
 - **Formato de cápsula**: versionado, con CRC16 de cola para detectar
   erratas de transcripción/escaneo antes de intentar descifrar. Ver
   cabecera de [`packages/core/src/capsule.ts`](packages/core/src/capsule.ts)
@@ -96,9 +106,12 @@ npm run build:web      # build de producción de la PWA (con Service Worker)
 Build del export standalone (un único `.html` para el USB de emergencia):
 
 ```bash
-cd apps/web && npm run build:standalone
+npm run build:standalone
 # genera apps/web/dist-standalone/index.html
 ```
+
+Regenéralo siempre antes de copiarlo al USB: `dist-standalone/` no está en
+git y se queda con la versión de la última vez que se generó.
 
 ### Smoke tests con navegador real (Playwright)
 
