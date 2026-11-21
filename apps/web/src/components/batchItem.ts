@@ -77,7 +77,11 @@ export function createNewBatchItem(
         el("span", { class: "batch-item-title" }, ["🔑 Secreto nuevo"]),
         removeButton(() => onRemove(id)),
       ]),
-      formField("Etiqueta (opcional)", labelInput),
+      formField(
+        "Etiqueta (opcional)",
+        labelInput,
+        "Se imprime sin cifrar junto al QR: que te sirva a ti sin contarle demasiado a quien encuentre el papel."
+      ),
       formField("Secreto", textarea),
       orDivider(),
       formField("O sube un archivo", fileInput),

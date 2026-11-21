@@ -460,9 +460,19 @@ select:focus-visible {
   box-shadow: var(--shadow);
 }
 
+.qr-item {
+  max-width: 100%;
+}
+
+/* El canvas se pinta a 6 px por módulo y, sin límite, medía 294 px en
+ * tarjetas de 217: tapaba el QR vecino y su margen blanco. Se escala al
+ * ancho disponible sin suavizar los módulos. */
 .qr-item canvas {
   border-radius: 6px;
   display: block;
+  max-width: 100%;
+  height: auto !important;
+  image-rendering: pixelated;
 }
 
 .qr-item figcaption {
@@ -483,6 +493,23 @@ select:focus-visible {
   border-radius: var(--radius-sm);
 }
 
+.print-sheet-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin-bottom: 0.8rem;
+  font-size: 0.8rem;
+}
+
+.print-sheet-footer {
+  margin-top: 0.8rem;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: #334155;
+}
+
 .print-sheet-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
@@ -501,6 +528,24 @@ select:focus-visible {
   text-align: center;
 }
 
+.print-item--wide {
+  grid-column: 1 / -1;
+  break-inside: auto;
+}
+
+.print-item--wide .qr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  width: 100%;
+  justify-items: center;
+}
+
+.print-item--wide .print-payload {
+  column-width: 11rem;
+  column-gap: 1.5rem;
+  text-align: left;
+}
+
 .print-item-label {
   margin: 0;
   font-weight: 700;
@@ -511,8 +556,10 @@ select:focus-visible {
 
 .print-payload {
   width: 100%;
-  white-space: pre-wrap;
-  word-break: break-all;
+  box-sizing: border-box;
+  white-space: pre;
+  overflow-x: auto;
+  margin: 0;
   background: #f1f5f9;
   color: #0f172a;
   border: 1px solid #d0d5dd;
@@ -640,14 +687,18 @@ select:focus-visible {
 
 /* --- Impresión -------------------------------------------------------------- */
 
-/* Aísla lo que se imprime: se oculta TODO por defecto y solo se hace
- * visible `.printable` y su contenido — así no importa en qué tarjeta o
- * envoltorio esté anidado (cabeceras, botones, otros pasos del formulario,
- * etc. quedan fuera aunque no tengan una regla propia). El bug anterior
- * (denylist por etiqueta: solo ocultaba <button>/<input>/... y dejaba
- * pasar cualquier <p>/<h2>/<div> suelto) hacía que se imprimiera la
- * página entera en vez de solo el QR + etiqueta. */
+/* Aísla lo que se imprime con una lista de lo permitido, no de lo
+ * prohibido: todo lo que ni contiene `.printable` ni está dentro de ella
+ * desaparece, así que una cabecera o un botón nuevo no se cuelan en la
+ * hoja. Antes se ocultaba con `visibility: hidden`, que sigue ocupando
+ * sitio y dejaba una página en blanco al final (1 cápsula → 2 páginas). Si
+ * el navegador no soporta `:has()`, la regla entera se ignora y queda el
+ * respaldo con `visibility`. */
 @media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
   body * {
     visibility: hidden;
   }
@@ -655,13 +706,56 @@ select:focus-visible {
   .printable * {
     visibility: visible;
   }
-  .printable {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
+  body :not(:has(.printable)):not(.printable):not(.printable *) {
+    display: none !important;
+  }
+  body *:has(.printable) {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    animation: none !important;
+    max-width: none !important;
   }
   body {
     background: white;
+    min-height: 0;
+  }
+  .printable {
+    padding: 0;
+  }
+  /* Dos columnas en A4 y QR de tamaño físico fijo: ~60 mm deja módulos de
+   * al menos 0,6 mm incluso en un trozo de 800 caracteres. */
+  .print-sheet-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6mm;
+  }
+  .print-item {
+    padding: 4mm;
+  }
+  .qr-item {
+    box-shadow: none;
+    padding: 0;
+  }
+  .qr-item canvas {
+    width: 60mm !important;
+    max-width: 100%;
+  }
+  .print-payload {
+    font-size: 9pt;
+    overflow: visible;
+  }
+  .print-item--wide .qr-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4mm;
+  }
+  .qr-item {
+    break-inside: avoid;
+  }
+  .print-item--wide .print-payload {
+    column-width: 40mm;
+    column-gap: 6mm;
   }
 }
