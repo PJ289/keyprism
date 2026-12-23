@@ -10,7 +10,7 @@ import "./screens/read.js";
 import "./screens/save.js";
 import { motionOn } from "./stage/fx.js";
 import { Stage } from "./stage/stage.js";
-import { app, clearWords, unsaved } from "./state.js";
+import { app, clearWords, onlyHere, unsaved } from "./state.js";
 
 const root = document.documentElement;
 
@@ -85,7 +85,11 @@ if (Stage.canMove) {
 
 $("#home").addEventListener("click", () => go("inicio"));
 
+let drawnWide = wide.matches;
 wide.addEventListener("change", () => {
+  // El papel es más estrecho que la pantalla: redibujar entonces cambiaría lo que se está imprimiendo.
+  if (matchMedia("print").matches || drawnWide === wide.matches) return;
+  drawnWide = wide.matches;
   if (ready && !app.save.encrypting) refresh();
 });
 document.addEventListener("visibilitychange", () => {
@@ -110,7 +114,7 @@ addEventListener("pagehide", () => {
 addEventListener("beforeunload", (e) => {
   const g = app.save;
   const pending = g.items.length > 0 || !isEmpty(g.draft);
-  if (pending && (!g.checks.print || unsaved(g))) e.preventDefault();
+  if (onlyHere(g) || (pending && (!(g.checks.print || g.saved) || unsaved(g)))) e.preventDefault();
 });
 
 /* ---------- arranque ---------- */

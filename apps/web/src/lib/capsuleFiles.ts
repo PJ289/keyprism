@@ -1,9 +1,10 @@
 import QRCode from "qrcode";
 import type { SheetCapsule } from "./capsules.js";
+import { type SheetData, cardPdf, sheetPdf } from "./documents.js";
+import { type IndexRow, indexHtml, indexRows } from "./indexFile.js";
+import { sheetStem, stemOf as stem } from "./names.js";
 import { decodeQrFromImageFile } from "./scanQrFromImage.js";
-
-/** El nombre del secreto no sale en el del archivo: solo el código que lleva la hoja a su lado. */
-const stem = (c: SheetCapsule): string => `keyprism-${c.code}`;
+import { zip } from "./zip.js";
 
 /** Solo las líneas de código: con cualquier otro texto dentro, «Pegar el código» no lo reconoce. */
 export const textFile = (c: SheetCapsule): File => new File([c.lines.join("\n") + "\n"], `${stem(c)}.txt`, { type: "text/plain" });
@@ -27,6 +28,21 @@ export async function qrFiles(c: SheetCapsule): Promise<File[]> {
   }
   return files;
 }
+
+const PDF = { type: "application/pdf" };
+
+export const sheetFile = (s: SheetData): File => new File([sheetPdf(s)], `${sheetStem(s.code, s.caps)}.pdf`, PDF);
+export const cardFile = (words: string[], s: SheetData): File => new File([cardPdf(words, s)], `keyprism-tarjeta-${s.code}.pdf`, PDF);
+export const indexFile = (rows: IndexRow[], name = "keyprism-indice.html"): File => new File([indexHtml(rows)], name, { type: "text/html" });
+
+/** Todo lo que va cifrado, más el índice. La tarjeta no entra: quien tuviera las dos cosas lo abriría todo. */
+export async function allFiles(s: SheetData): Promise<File[]> {
+  const files = [sheetFile(s)];
+  for (const c of s.caps) files.push(textFile(c), ...(await qrFiles(c)));
+  return [...files, indexFile(indexRows(s.caps, s.code, s.date), `keyprism-indice-${s.code}.html`)];
+}
+
+export const zipFile = async (s: SheetData): Promise<File> => zip(await allFiles(s), `${sheetStem(s.code, s.caps)}.zip`);
 
 export function download(file: File): void {
   const url = URL.createObjectURL(file);

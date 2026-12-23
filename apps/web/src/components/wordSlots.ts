@@ -1,4 +1,5 @@
 import { $, PRIVATE_INPUT, el, msg, say, sv, wide } from "../lib/dom.js";
+import { findWords, wordsFromFile } from "../lib/findWords.js";
 import { checkCombo, isWord, plain, resolveWord, suggest } from "../lib/words.js";
 
 interface SlotOptions {
@@ -155,6 +156,15 @@ export function wordSlot(words: string[], i: number, { label, tag, hidden, aloud
 
   // Tocar la lista, también para desplazarla, no quita el foco del hueco.
   list.addEventListener("mousedown", (e) => e.preventDefault());
+  inp.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text") ?? "";
+    // Un campo de una línea junta las palabras que vienen en líneas distintas, y
+    // copiando la tarjeta entera llegan mezcladas con sus números y otros textos.
+    const parts = findWords(text) ?? (/\n/.test(text.trim()) ? (text.match(/[\p{L}\p{M}]+/gu) ?? []) : []);
+    if (parts.length < 2) return;
+    e.preventDefault();
+    spread(parts);
+  });
   inp.addEventListener("input", () => {
     const raw = inp.value.toLowerCase();
     if (/[\s,;]/.test(raw)) {
@@ -212,6 +222,27 @@ export function slotGrid(words: string[], o: Omit<SlotOptions, "label">): HTMLEl
     { class: "slots", "data-slots": true },
     GROUPS.map((a) => el("div", { class: "group" }, FOUR.map((k) => wordSlot(words, a + k, { ...o, label: `Palabra ${a + k + 1}` }))))
   );
+}
+
+/** Pone las 12 en sus huecos, como si se hubieran escrito. */
+export function fillSlots(box: Element, words: string[]): void {
+  for (const s of box.querySelectorAll<Slot>(".slot")) s.setWord(words[Number(s.dataset.i)]!);
+}
+
+/** Enlace para elegir la tarjeta guardada en PDF o una nota con las 12 palabras. */
+export function wordsFileLink(onwords: (words: string[]) => void, onerror: (text: string) => void): HTMLElement {
+  const pick = async (): Promise<void> => {
+    const f = input.files?.[0];
+    input.value = ""; // para que elegir otra vez el mismo archivo también cuente
+    if (!f) return;
+    const r = await wordsFromFile(f);
+    if (!input.isConnected) return;
+    if ("error" in r) return onerror(r.error);
+    onwords(r.words);
+    say("12 palabras cargadas");
+  };
+  const input = el("input", { type: "file", accept: ".pdf,.txt,application/pdf,text/plain", onchange: () => void pick() });
+  return el("label", { class: "btn link filebtn" }, "Cargar las palabras de un archivo", input);
 }
 
 /** Las 12 palabras para copiarlas a la tarjeta. */

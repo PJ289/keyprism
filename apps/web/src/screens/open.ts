@@ -1,6 +1,7 @@
 import { WrongCombinationError, openCapsuleWithTypedCombination } from "@keyprism/core";
-import { comboMsg, putMsg, slotGrid } from "../components/wordSlots.js";
+import { comboMsg, fillSlots, putMsg, slotGrid, wordsFileLink } from "../components/wordSlots.js";
 import { sameBytes } from "../lib/capsules.js";
+import { splitLabel } from "../lib/names.js";
 import { PRIVATE_INPUT, el, icon, link, links, msg, paint, say, settled, sv } from "../lib/dom.js";
 import { type SecretType, TYPES, asText, checkBitlocker, cleanSecret, guessType, sizeText, timeFor } from "../lib/secretTypes.js";
 import { checkCombo, joinWords } from "../lib/words.js";
@@ -143,6 +144,14 @@ SCREENS["abrir-2"] = () => {
     drawField();
     update();
   };
+  const load = wordsFileLink(
+    (words) => {
+      if (app.open !== o || o.busy || !holder.isConnected) return;
+      fillSlots(holder, words);
+      if (ready()) btn.focus();
+    },
+    (error) => fb.replaceChildren(msg("bad", error))
+  );
   const swap = (): void => {
     clearWords(o);
     o.usePhrase = !o.usePhrase;
@@ -174,11 +183,11 @@ SCREENS["abrir-2"] = () => {
         { class: "lead" },
         o.usePhrase
           ? "La que elegiste al hacer la hoja, escrita exactamente igual."
-          : "En el orden de la tarjeta. Bastan las primeras letras, sin tildes."
+          : "En el orden de la tarjeta. Bastan las primeras letras, sin tildes. Si la guardaste en PDF, cárgala."
       ),
       holder,
       fb,
-      links(show, link("Borrar todo", clear), link(o.usePhrase ? "Volver a las 12 palabras" : "Mi hoja usa una frase propia", swap)),
+      links(o.usePhrase ? null : load, show, link("Borrar todo", clear), link(o.usePhrase ? "Volver a las 12 palabras" : "Mi hoja usa una frase propia", swap)),
     ],
     actions: [btn],
     aside: el(
@@ -308,7 +317,8 @@ function hiddenView(o: OpenState): View {
 }
 
 function fileName(label: string, text: boolean): string {
-  const safe = label.replace(/[\\/:*?"<>|\p{Cc}]/gu, "_").replace(/^\.+/, "").trim() || "secreto";
+  // Sin el usuario: detrás de él no se vería la extensión que lleva el nombre.
+  const safe = splitLabel(label).name.replace(/[\\/:*?"<>|\p{Cc}]/gu, "_").replace(/^\.+/, "").trim() || "secreto";
   return /\.[A-Za-z0-9]{1,8}$/.test(safe) ? safe : safe + (text ? ".txt" : ".bin");
 }
 

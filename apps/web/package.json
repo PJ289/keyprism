@@ -10,6 +10,7 @@
     "build:standalone": "vite build --config vite.standalone.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "test:e2e": "npm run build && npm run build:standalone && node e2e/flujo.mjs && node e2e/camara.mjs && node e2e/offline.mjs",
     "test:e2e:movil": "PANTALLA=375x740 node e2e/flujo.mjs"
   },
@@ -24,6 +25,7 @@
     "typescript": "^5.7.2",
     "vite": "^6.0.7",
     "vite-plugin-pwa": "^0.21.1",
-    "vite-plugin-singlefile": "^2.1.0"
+    "vite-plugin-singlefile": "^2.1.0",
+    "vitest": "^2.1.8"
   }
 }

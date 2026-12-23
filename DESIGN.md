@@ -41,6 +41,10 @@ Radio de 24 px en superficies y 14 px en controles. Espaciado base de 4 px. En o
 
 En el móvil, la acción principal queda fija abajo y el dibujo baja a 84 px al escribir las palabras y al ver el secreto. Los 8 grupos de una clave de BitLocker tienen que caber sin desplazarse: por debajo de 820 px de alto el nombre se corta a dos líneas, por debajo de 720 cada número de grupo va al lado de sus cifras y las tres acciones comparten fila, y con 600 o menos se quita el dibujo. En escritorio con 760 px de alto o menos, el nombre baja a 1,75 rem y también se corta a dos líneas. Además, el dibujo de escritorio baja a 120 px cuando aparece la vista previa de la hoja.
 
+La tarjeta de las 12 palabras mide 85 × 55 mm y se dibuja en blanco en los dos temas, como la hoja, porque enseña el papel. En pantalla sale velada hasta que se pide verla. Sus medidas dependen de `--u`, que en papel vale 1 mm.
+
+Al terminar la hoja, el botón principal es siempre lo que falta: primero la tarjeta, si se eligió en PDF, y después imprimir la hoja. Descargar o mandar a imprimir la tarjeta no marca su casilla, porque las dos cosas se pueden cancelar: la marca quien la tiene. Mientras no la marque, borrar o cambiar las palabras saca siempre el mismo aviso (`cardWarning`), con la descarga dentro. Guardar en archivos queda en segundo plano y elegirlos de uno en uno, dentro de un desplegable.
+
 ## Movimiento
 
 Curvas: `--ease-out` cubic-bezier(.16,1,.3,1) y `--ease-io` cubic-bezier(.65,0,.35,1).

@@ -299,6 +299,20 @@ function typeView(o: OpenState): View {
   };
 }
 
+/**
+ * Las líneas copiadas de la hoja en PDF traen su número delante y pueden salir
+ * por columnas. Solo se quitan si están todos, del 1 al último: si falta alguno,
+ * esas cifras podrían ser parte del código.
+ */
+function withoutNumbers(text: string): string {
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  for (let i = 0; i < words.length; i += 2) lines[Number(words[i]) - 1] = words[i + 1] ?? "";
+  const n = words.length / 2;
+  const complete = n > 1 && lines.length === n && Array.from(lines).every(Boolean);
+  return complete ? lines.join("\n") : text;
+}
+
 function pasteView(o: OpenState): View {
   const fb = el("div", { "aria-live": "polite" }, status(o));
   const area = el("textarea", {
@@ -317,7 +331,7 @@ function pasteView(o: OpenState): View {
     const chunks = lines.filter((l) => l.startsWith("KP1:"));
     o.readError = "";
     if (!chunks.length) {
-      const raw = decode(o.pasted) ?? decode(o.pasted.trim());
+      const raw = decode(o.pasted) ?? decode(o.pasted.trim()) ?? decode(withoutNumbers(o.pasted));
       if (raw && accept(raw)) return;
       o.readError ||= "Ese texto no es un código completo de Keyprism. Copia todas las líneas de un solo secreto, desde la primera hasta la última.";
     } else {

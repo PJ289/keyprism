@@ -1,13 +1,16 @@
-import { type Slot, comboMsg, putMsg, slotGrid, wordSlot, wordsCard } from "../components/wordSlots.js";
-import { mountSheet, sheetPreview } from "../components/sheet.js";
-import { download, qrFiles, textFile } from "../lib/capsuleFiles.js";
+import { type Slot, comboMsg, fillSlots, putMsg, slotGrid, wordSlot, wordsCard, wordsFileLink } from "../components/wordSlots.js";
+import { cardWords } from "../components/card.js";
+import { cardFile, download } from "../lib/capsuleFiles.js";
+import { mountSheet, printPaper, sheetPreview, unmountCard } from "../components/sheet.js";
 import { type SheetCapsule, encryptSecret, packCapsule, sheetCodeOf } from "../lib/capsules.js";
-import { $, PRIVATE_INPUT, el, icon, link, links, msg, paint, say, settled, sleep, wide } from "../lib/dom.js";
+import { $, PRIVATE_INPUT, breakable, el, icon, link, links, msg, paint, say, settled, sleep, wide } from "../lib/dom.js";
+import { MAX_ACCOUNT, joinLabel, withoutSeparator } from "../lib/names.js";
 import {
   MAX_SECRET_BYTES,
   type SecretType,
   TYPES,
   asText,
+  byteLength,
   checkBitlocker,
   cleanSecret,
   freshDraft,
@@ -20,13 +23,16 @@ import { blankWords, goodDots, joinWords, newCombo, plain } from "../lib/words.j
 import { SCREENS, type View, go, refresh, stepper } from "../nav.js";
 import type { StageState } from "../stage/geometry.js";
 import { Stage } from "../stage/stage.js";
-import { type EncryptStep, type Item, type NewItem, type SaveState, app, dropSheet, freshSave, needsCombo, secretsLabel } from "../state.js";
+import { type EncryptStep, type Item, type NewItem, type SaveState, app, cardByFile, cardPending, dropSheet, dropWords, freshSave, itemLabel, needsCombo, onlyHere, secretsLabel, sheetData } from "../state.js";
 import { startOpen } from "./home.js";
+import { cardSection, cardWarning, filesSection } from "./saveFiles.js";
 
 /** El haz blanco se ve a medias mientras no hay nada que guardar. */
 const FAINT = 0.35;
 
 const MAX_NAME = 60;
+/** Lo que cabe del nombre y el usuario juntos dentro de la cápsula. */
+const MAX_LABEL_BYTES = 255;
 
 const extension = (name: string): string => /\.[A-Za-z0-9]{1,8}$/.exec(name)?.[0] ?? "";
 
@@ -80,7 +86,7 @@ function undoMsg(g: SaveState): HTMLElement | null {
     if (g.adding) g.adding = !isEmpty(g.draft);
     again();
   };
-  return el("div", { class: "msg" }, icon("trash"), el("div", {}, `Has quitado «${u.gone.label}». `, link("Deshacer", restore)));
+  return el("div", { class: "msg" }, icon("trash"), el("div", {}, `Has quitado «${itemLabel(u.gone)}». `, link("Deshacer", restore)));
 }
 
 /** Lo que ha pasado al traer un secreto de otra hoja. Se enseña una sola vez. */
@@ -99,9 +105,9 @@ function itemRow(g: SaveState, it: Item, i: number): HTMLElement {
     g.undo.push({ gone: it, at: i });
     if (!g.items.length) g.draft = freshDraft();
     again();
-    say("Quitado " + it.label);
+    say("Quitado " + itemLabel(it));
   };
-  const trash = el("button", { type: "button", class: "iconbtn", "aria-label": "Quitar " + it.label, onclick: remove }, icon("trash"));
+  const trash = el("button", { type: "button", class: "iconbtn", "aria-label": "Quitar " + itemLabel(it), onclick: remove }, icon("trash"));
   if (it.kind === "imported") {
     return el(
       "li",
@@ -114,7 +120,7 @@ function itemRow(g: SaveState, it: Item, i: number): HTMLElement {
   const v = validate(it);
   const edit = (): void => {
     g.editing = i;
-    g.draft = { type: it.type, label: it.label, secret: it.secret, file: it.file };
+    g.draft = { type: it.type, label: it.label, account: it.account, secret: it.secret, file: it.file };
     g.adding = true;
     g.undo = [];
     again();
@@ -127,10 +133,11 @@ function itemRow(g: SaveState, it: Item, i: number): HTMLElement {
       "div",
       {},
       el("b", {}, it.label),
+      it.account ? el("small", {}, breakable(it.account)) : null,
       el("small", {}, `${TYPES[it.type].short} · ${sizeText(secretBytes(it).length)}`),
       v.ok ? el("small", { class: v.warn ? "w" : "v" }, v.note) : null
     ),
-    el("div", { class: "acts" }, el("button", { type: "button", class: "iconbtn", "aria-label": "Editar " + it.label, onclick: edit }, icon("edit")), trash)
+    el("div", { class: "acts" }, el("button", { type: "button", class: "iconbtn", "aria-label": "Editar " + itemLabel(it), onclick: edit }, icon("edit")), trash)
   );
 }
 
@@ -207,6 +214,14 @@ function formView(g: SaveState): View {
     },
     "aria-describedby": "nmhint",
   });
+  const account = el("input", { id: "acc", class: "in", maxlength: MAX_ACCOUNT, ...PRIVATE_INPUT, value: d.account, oninput: () => (d.account = account.value), "aria-describedby": "acchint" });
+  const accountField = el(
+    "div",
+    { class: "field" },
+    el("label", { for: "acc" }, "Usuario o cuenta (opcional)"),
+    account,
+    el("p", { id: "acchint", class: "muted small" }, "Para distinguir dos cuentas del mismo sitio. También se lee en la hoja.")
+  );
   const nmhint = el("p", { id: "nmhint", class: "muted small" });
   function nameHint(): void {
     const ext = extension(d.file?.name ?? "");
@@ -278,10 +293,16 @@ function formView(g: SaveState): View {
     const it: NewItem = {
       kind: "new",
       type: d.type,
-      label: d.label.trim() || TYPES[d.type].short,
+      label: withoutSeparator(d.label.trim()) || TYPES[d.type].short,
+      account: TYPES[d.type].hasAccount ? withoutSeparator(d.account.trim()) : "",
       secret: d.file ? d.secret : cleanSecret(d.type, d.secret),
       file: d.file,
     };
+    if (byteLength(itemLabel(it)) > MAX_LABEL_BYTES) {
+      fb.replaceChildren(msg("bad", "El nombre y el usuario juntos son demasiado largos. Acorta uno de los dos."));
+      name.focus();
+      return;
+    }
     const edited = g.editing != null;
     if (g.editing != null) g.items[g.editing] = it;
     else g.items.push(it);
@@ -291,7 +312,7 @@ function formView(g: SaveState): View {
     g.draft = freshDraft();
     dropSheet(g);
     again();
-    say(it.label + (edited ? " corregido" : " añadido"));
+    say(itemLabel(it) + (edited ? " corregido" : " añadido"));
   }
 
   function feedback(): { live: HTMLElement | null; quiet: HTMLElement | null } {
@@ -331,6 +352,7 @@ function formView(g: SaveState): View {
     name.placeholder = T.labelPlaceholder;
     nameHint();
     fileButton.hidden = d.type !== "file";
+    accountField.hidden = !T.hasAccount;
     help.replaceChildren(el("h3", {}, T.help[0]), ...T.help.slice(1).map((t) => el("p", { class: "muted small" }, t)));
   }
 
@@ -383,6 +405,7 @@ function formView(g: SaveState): View {
         name,
         nmhint
       ),
+      accountField,
       g.editing == null ? links(bringLink()) : null,
     ],
     actions: [add, g.items.length ? link("Cancelar", cancel) : null],
@@ -397,11 +420,13 @@ function formView(g: SaveState): View {
 async function newWords(g: SaveState): Promise<void> {
   const combo = await newCombo();
   if (g.comboMode !== "new") return; // entretanto ha dicho que ya tiene las suyas
+  dropWords(g);
   g.combo = combo;
-  g.quiz = null;
-  g.carded = false;
-  dropSheet(g);
 }
+
+/** `words`: las 12 que se van a usar, ya completas. */
+const staleMsg = (g: SaveState, words: string[] | null): HTMLElement | null =>
+  g.made && words && joinWords(words) !== joinWords(g.made.words) ? msg("", "La hoja que hiciste antes no se abre con estas palabras. Si la imprimiste o la guardaste, tírala y usa la nueva.") : null;
 
 const focusMode = (): void => $('.seg [aria-pressed="true"]')?.focus();
 
@@ -410,13 +435,15 @@ SCREENS["guardar-2"] = () => {
   return g.comboMode === "new" ? newWordsView(g) : ownWordsView(g);
 };
 
-function modePicker(g: SaveState): HTMLElement {
+/** `ask` hace lo que se le pasa, o pregunta antes si se perderían las palabras de una hoja. */
+function modePicker(g: SaveState, ask: (then: () => void) => void): HTMLElement {
   const pick = (mode: SaveState["comboMode"]): void => {
-    if (g.comboMode === mode) return;
+    if (g.comboMode !== mode) ask(() => change(mode));
+  };
+  const change = (mode: SaveState["comboMode"]): void => {
     g.comboMode = mode;
-    g.combo = null;
+    dropWords(g);
     g.typed = blankWords();
-    dropSheet(g);
     go("guardar-2", { push: false, focus: false });
     focusMode();
   };
@@ -436,13 +463,21 @@ const cardPanel = (title: string, text: string): HTMLElement =>
     { class: "panel" },
     el("h3", {}, title),
     el("p", { class: "muted small" }, text),
-    el("p", { class: "muted small" }, "No les hagas una foto ni las escribas en el móvil. Si se pierden, nadie puede recuperarlas, tampoco Keyprism.")
+    el("p", { class: "muted small" }, "No les hagas una foto ni las dejes en el móvil o en la nube. Si se pierden, nadie puede recuperarlas, tampoco Keyprism.")
   );
 
 function newWordsView(g: SaveState): View {
   const holder = el("div", {}, g.combo ? wordsCard(g.combo, g.veil) : el("p", { class: "muted" }, "Generando las palabras…"));
   const show = (): void => {
     if (g.combo) holder.replaceChildren(wordsCard(g.combo, g.veil));
+    putMsg(stale, staleMsg(g, g.combo));
+  };
+  const stale = el("div", {}, staleMsg(g, g.combo));
+  const warning = el("div");
+  const ask = (then: () => void): void => {
+    if (!onlyHere(g)) return then();
+    warning.replaceChildren(cardWarning(g, { held: "La tengo, cambiar las palabras", anyway: "Cambiarlas igualmente", leave: then }));
+    warning.scrollIntoView({ block: "center" });
   };
   if (!g.combo) {
     void newWords(g).then(() => {
@@ -461,16 +496,21 @@ function newWordsView(g: SaveState): View {
   const change = (): void =>
     void newWords(g).then(() => {
       show();
+      if (warning.contains(document.activeElement)) other.focus();
+      warning.replaceChildren();
       say("Palabras nuevas");
     });
+  const other = link("Cambiar por otras", () => ask(change));
   return {
     main: [
       stepper("guardar", 2),
       el("h1", {}, "Tus 12 palabras"),
-      modePicker(g),
-      el("p", { class: "lead" }, "Apúntalas a mano, en orden, en una tarjeta que ", el("b", {}, "no guardarás con la hoja"), "."),
+      modePicker(g, ask),
+      el("p", { class: "lead" }, "Apúntalas a mano, en orden, en una tarjeta que ", el("b", {}, "no guardarás con la hoja"), ". O deja que Keyprism te la haga."),
+      stale,
       holder,
-      links(veil, link("Cambiar por otras", change)),
+      links(veil, other),
+      warning,
     ],
     actions: [
       el(
@@ -480,16 +520,31 @@ function newWordsView(g: SaveState): View {
           class: "btn primary",
           disabled: !g.combo,
           onclick: () => {
+            g.card = "hand";
             g.quiz = null;
             go("guardar-3");
           },
         },
         "Ya las he apuntado"
       ),
+      el(
+        "button",
+        {
+          type: "button",
+          class: "btn ghost",
+          disabled: !g.combo,
+          onclick: () => {
+            g.card = "file";
+            g.carded = false;
+            go("guardar-4");
+          },
+        },
+        "Prefiero la tarjeta en PDF"
+      ),
     ],
     aside: cardPanel(
       "La tarjeta es la llave",
-      "Guárdala en un sitio distinto de la hoja: otra casa, la cartera de alguien de confianza o una caja que solo abra la familia."
+      "Guárdala en un sitio distinto de la hoja: otra casa, la cartera de alguien de confianza o una caja que solo abra la familia. A mano no queda copia en ningún aparato; en PDF la podrás imprimir y volver a cargar."
     ),
     stage: saveStage({
       words: 1,
@@ -501,6 +556,7 @@ function newWordsView(g: SaveState): View {
 
 function ownWordsView(g: SaveState): View {
   const fb = el("div", { "aria-live": "polite" });
+  const stale = el("div", { "aria-live": "polite" });
   const create = el(
     "button",
     {
@@ -525,8 +581,12 @@ function ownWordsView(g: SaveState): View {
   };
   const judge = (done = false): void => {
     const m = comboMsg(g.typed, slots, done);
-    settled(() => putMsg(fb, m));
-    create.disabled = !m?.classList.contains("ok");
+    const ok = !!m?.classList.contains("ok");
+    settled(() => {
+      putMsg(fb, m);
+      putMsg(stale, staleMsg(g, ok ? g.typed : null));
+    });
+    create.disabled = !ok;
   };
   const slots = el(
     "div",
@@ -553,10 +613,20 @@ function ownWordsView(g: SaveState): View {
     main: [
       stepper("guardar", 2),
       el("h1", {}, "Escribe tus 12 palabras"),
-      modePicker(g),
-      el("p", { class: "lead" }, "Las de tu tarjeta. Con ellas se abrirá también esta hoja."),
+      modePicker(g, (then) => then()),
+      el("p", { class: "lead" }, "Las de tu tarjeta. Con ellas se abrirá también esta hoja. Si la tienes en PDF, cárgala."),
       slots,
       fb,
+      stale,
+      links(
+        wordsFileLink(
+          (words) => {
+            fillSlots(slots, words);
+            if (!create.disabled) create.focus();
+          },
+          (error) => fb.replaceChildren(msg("bad", error))
+        )
+      ),
     ],
     actions: [create],
     aside: cardPanel("Una tarjeta para varias hojas", "Puedes reutilizar las mismas palabras en hojas nuevas. Así quien tenga la tarjeta abre todas."),
@@ -593,7 +663,7 @@ SCREENS["guardar-3"] = () => {
   const check = (): void => {
     const wrong = q.pos.filter((i) => !right(i));
     if (!wrong.length) {
-      g.carded = g.greet = true;
+      g.carded = g.proved = g.greet = true;
       go("guardar-4");
       return;
     }
@@ -689,7 +759,7 @@ async function encryptAll(g: SaveState): Promise<boolean> {
     tell(i, "run");
     await paint();
     const t = performance.now();
-    caps.push(it.kind === "imported" ? await packCapsule(it.raw, true) : await encryptSecret(secretBytes(it), combination, it.label));
+    caps.push(it.kind === "imported" ? await packCapsule(it.raw, true) : await encryptSecret(secretBytes(it), combination, joinLabel(it.label, it.account)));
     if (Stage.moving()) await sleep(Math.max(0, MIN_STEP_MS - (performance.now() - t)));
     if (app.save !== g) return false;
     tell(i, "done");
@@ -700,6 +770,8 @@ async function encryptAll(g: SaveState): Promise<boolean> {
   g.sheetCode = sheetCodeOf(caps);
   g.date = new Date().toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
   g.encrypting = false;
+  g.cardOut = false;
+  if (needsCombo(g)) g.made = { words: [...g.combo!], sheet: sheetData(g, caps) };
   mountSheet();
   return true;
 }
@@ -718,7 +790,7 @@ function closingView(g: SaveState): View {
     bar
   );
   const states = g.items.map(() => el("span", {}, "En espera"));
-  const rows = g.items.map((it, i) => el("li", {}, el("span", {}, it.label), states[i]));
+  const rows = g.items.map((it, i) => el("li", {}, el("span", {}, itemLabel(it)), states[i]));
   const here = (): boolean => app.save === g && app.screen === "guardar-4";
 
   const show = (i: number, s: EncryptStep): void => {
@@ -740,7 +812,7 @@ function closingView(g: SaveState): View {
       show(i, s);
       if (s !== "run") return;
       Stage.send();
-      say(`${g.greet ? "Tarjeta correcta. " : ""}${g.items[i]!.kind === "imported" ? "Copiando" : "Cifrando"} ${g.items[i]!.label}`);
+      say(`${g.greet ? "Tarjeta correcta. " : ""}${g.items[i]!.kind === "imported" ? "Copiando" : "Cifrando"} ${itemLabel(g.items[i]!)}`);
       g.greet = false;
     };
     if (g.encrypting) {
@@ -783,100 +855,75 @@ function closingView(g: SaveState): View {
   };
 }
 
-function printSheet(): void {
-  mountSheet();
-  window.print();
-}
-
-/** Entre dos descargas seguidas: sin pausa, algún navegador se queda solo con la última. */
-const DOWNLOAD_GAP_MS = 250;
-
-/** Copias en archivo de cada secreto, cifradas igual que en el papel. */
-function filesSection(caps: SheetCapsule[]): HTMLElement[] {
-  const note = el("div", { class: "muted small", "aria-live": "polite" });
-
-  const saveText = (c: SheetCapsule): void => {
-    const file = textFile(c);
-    download(file);
-    note.textContent = `Descargando ${file.name}.`;
-  };
-  const saveQr = async (c: SheetCapsule, button: HTMLButtonElement): Promise<void> => {
-    const n = c.payloads.length;
-    button.disabled = true;
-    note.textContent = n > 1 ? `Preparando ${n} imágenes…` : "Preparando la imagen…";
-    try {
-      const files = await qrFiles(c);
-      for (const [i, file] of files.entries()) {
-        if (i) await sleep(DOWNLOAD_GAP_MS);
-        download(file);
-      }
-      note.textContent =
-        n > 1
-          ? `Descargando ${n} imágenes, de ${files[0]!.name} a ${files.at(-1)!.name}. Si el navegador pide permiso para varias descargas, acéptalo y comprueba que están todas.`
-          : `Descargando ${files[0]!.name}.`;
-    } catch {
-      note.replaceChildren(msg("bad", "Este navegador no ha podido crear una imagen que se lea bien. Guarda el .txt, que lleva lo mismo."));
-    }
-    button.disabled = false;
-  };
-
-  const row = (c: SheetCapsule): HTMLElement => {
-    const n = c.payloads.length;
-    const qr = el(
-      "button",
-      { type: "button", class: "btn", "aria-label": `Guardar ${n > 1 ? n + " QR" : "QR"} de ${c.label}`, onclick: () => void saveQr(c, qr) },
-      n > 1 ? `Guardar ${n} QR` : "Guardar QR"
-    );
-    return el(
-      "li",
-      { class: "item" },
-      el("div", {}, el("b", {}, c.label), el("small", {}, `Código ${c.code}`)),
-      el(
-        "div",
-        { class: "acts" },
-        el("button", { type: "button", class: "btn", "aria-label": `Guardar .txt de ${c.label}`, onclick: () => saveText(c) }, "Guardar .txt"),
-        qr
-      )
-    );
-  };
-  return [
-    el("h2", {}, "Guárdala también en archivos"),
-    el(
-      "p",
-      { class: "muted" },
-      "Para un pendrive o un disco. Siguen cifrados y se vuelven a abrir aquí con las 12 palabras; un PDF, no. El .txt y las imágenes QR llevan lo mismo."
-    ),
-    el("ul", { class: "items files" }, caps.map(row)),
-    note,
-  ];
-}
-
 function sheetView(g: SaveState, caps: SheetCapsule[]): View {
   const task = (k: keyof SaveState["checks"], title: string, text: string, extra?: HTMLElement): HTMLElement =>
     el(
       "li",
       {},
-      el("input", { type: "checkbox", id: "c-" + k, checked: g.checks[k], onchange: (e) => (g.checks[k] = e.target.checked) }),
+      el("input", { type: "checkbox", id: "c-" + k, checked: g.checks[k], onchange: (e) => mark(k, e.target.checked) }),
       el("div", {}, el("label", { for: "c-" + k }, title), el("small", {}, text), extra)
     );
-  const finish = (): void => {
+  const mark = (k: keyof SaveState["checks"], on: boolean): void => {
+    g.checks[k] = on;
+    if (k === "card") g.cardHeld = on;
+    if (!onlyHere(g)) warning.replaceChildren();
+    lead();
+  };
+  const leave = (): void => {
     app.save = freshSave();
     mountSheet();
     go("inicio");
   };
+  const warning = el("div");
+  const finish = (): void => {
+    if (!onlyHere(g)) return leave();
+    warning.replaceChildren(cardWarning(g, { held: "La tengo, borrar todo", anyway: "Borrar todo igualmente", leave, onget: () => lead() }));
+    warning.scrollIntoView({ block: "center" });
+  };
+
+  const words = cardWords(g);
+  const byFile = !!words && cardByFile(g);
+  const cardNote = el("div", { class: "muted small", "aria-live": "polite" });
+  const printBtn = el("button", { type: "button", class: "btn", onclick: () => printPaper("sheet") }, icon("print"), "Imprimir la hoja");
+  const cardBtn = el("button", { type: "button", class: "btn primary", onclick: () => saveCard(true) }, "Guardar la tarjeta en PDF");
+  /** Mientras no se haya sacado la tarjeta, es lo primero que hay que hacer. */
+  const lead = (drawn = true): void => {
+    cardBtn.hidden = !cardPending(g) || g.cardOut;
+    printBtn.classList.toggle("primary", cardBtn.hidden);
+    if (byFile && drawn) Stage.patch({ labels: { words: ["12 palabras", cardPending(g) ? "por guardar" : "en tu tarjeta"] } });
+  };
+  function cardIsOut(): void {
+    g.cardOut = true;
+    warning.replaceChildren();
+    lead();
+  }
+  /** `next`: el botón que se ha pulsado desaparece, y lo siguiente es marcar la casilla. */
+  function saveCard(next = false): void {
+    const file = cardFile(words!, sheetData(g, caps));
+    download(file);
+    cardNote.textContent = `Descargando ${file.name}. ` + (byFile ? "Ábrelo y, si está bien, marca su casilla arriba." : "Comprueba que lo tienes antes de cerrar.");
+    cardIsOut();
+    if (!next) return;
+    const box = $<HTMLInputElement>("#c-card");
+    box.focus({ preventScroll: true });
+    box.scrollIntoView({ block: "center" });
+  }
+  const card = words ? cardSection(g, caps, () => saveCard(), cardIsOut, cardNote) : [];
+  lead(false);
   const preview = sheetPreview(g, caps);
   const many = Math.max(...caps.map((c) => c.qr.length));
   return {
     main: [
       stepper("guardar", 4),
       el("h1", {}, "Tu hoja está lista"),
-      el("p", { class: "lead" }, `${secretsLabel(caps.length)} dentro. Código de hoja `, el("b", {}, g.sheetCode), ": apúntalo en la tarjeta para saber a cuál pertenece."),
+      el("p", { class: "lead" }, `${secretsLabel(caps.length)} dentro. Código de hoja `, el("b", {}, g.sheetCode), byFile ? ": ya va escrito en la tarjeta." : ": apúntalo en la tarjeta para saber a cuál pertenece."),
       many > 1 ? msg("", `Hay un secreto que ocupa ${many} QR: la hoja tiene varias páginas y hacen falta todas.`) : null,
       el("h2", {}, "Antes de cerrar"),
       el(
         "ul",
         { class: "todo" },
-        task("print", "Imprime la hoja", "Escribe a mano en ella dónde está Keyprism (un pendrive, una web). Si guardas PDF, bórralo después de imprimir."),
+        byFile ? task("card", "Guarda o imprime la tarjeta", "Marca la casilla cuando la tengas. Aquí las 12 palabras se borran al cerrar.") : null,
+        task("print", "Imprime la hoja", "Escribe a mano en ella dónde está Keyprism (un pendrive, una web)."),
         task(
           "open",
           "Comprueba que se abre",
@@ -885,9 +932,12 @@ function sheetView(g: SaveState, caps: SheetCapsule[]): View {
         ),
         task("store", "Guarda la hoja y la tarjeta separadas", "Si están juntas, quien encuentre una tiene las dos.")
       ),
-      ...filesSection(caps),
+      ...(byFile ? card : []),
+      ...filesSection(g, caps),
+      ...(byFile ? [] : card),
       wide.matches ? null : preview,
       links(link("Terminar y borrar de este dispositivo", finish)),
+      warning,
       el(
         "details",
         {},
@@ -899,14 +949,15 @@ function sheetView(g: SaveState, caps: SheetCapsule[]): View {
         )
       ),
     ],
-    actions: [el("button", { type: "button", class: "btn primary", onclick: printSheet }, icon("print"), "Imprimir o guardar PDF")],
+    actions: [cardBtn, printBtn],
     aside: wide.matches ? preview : null,
     stage: {
       sheet: 1,
       words: 1,
       flow: "out",
       qr: caps[0]!.qr[0]!,
-      labels: { sheet: ["La hoja", g.sheetCode], words: ["12 palabras", "en tu tarjeta"], src: ["Cerrado", secretsLabel(caps.length)] },
+      labels: { sheet: ["La hoja", g.sheetCode], words: ["12 palabras", cardPending(g) ? "por guardar" : "en tu tarjeta"], src: ["Cerrado", secretsLabel(caps.length)] },
     },
+    leave: unmountCard,
   };
 }

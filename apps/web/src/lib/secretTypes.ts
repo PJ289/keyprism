@@ -10,11 +10,13 @@ export interface SecretFile {
 export interface Draft {
   type: SecretType;
   label: string;
+  /** Usuario o cuenta: distingue dos secretos del mismo sitio. */
+  account: string;
   secret: string;
   file: SecretFile | null;
 }
 
-export const freshDraft = (): Draft => ({ type: "bitlocker", label: "", secret: "", file: null });
+export const freshDraft = (): Draft => ({ type: "bitlocker", label: "", account: "", secret: "", file: null });
 
 /** Cabe una clave PGP RSA-4096 entera; con más, la hoja pasa de unas cuantas páginas. */
 export const MAX_SECRET_BYTES = 12_288;
@@ -27,6 +29,8 @@ interface TypeInfo {
   labelPlaceholder: string;
   hint: string;
   help: [string, ...string[]];
+  /** Tiene sentido preguntar de qué usuario es. */
+  hasAccount: boolean;
   /** Qué hacer con el secreto una vez abierto. */
   advice: string;
 }
@@ -44,6 +48,7 @@ export const TYPES: Record<SecretType, TypeInfo> = {
       "En Windows: «Administrar BitLocker» y «Hacer copia de seguridad de la clave de recuperación». En cuentas Microsoft: account.microsoft.com/devices/recoverykey.",
       "Es un número largo de 48 cifras, en grupos de 6.",
     ],
+    hasAccount: false,
     advice: "Escribe las cifras en la pantalla azul del ordenador bloqueado. Los guiones se ponen solos.",
   },
   "2fa": {
@@ -58,6 +63,7 @@ export const TYPES: Record<SecretType, TypeInfo> = {
       "Los códigos de un solo uso que te dan Google, GitHub o tu banco para entrar si pierdes el móvil.",
       "Pega solo los códigos sin usar.",
     ],
+    hasAccount: true,
     advice: "Cada código sirve una sola vez. Tacha el que uses.",
   },
   wallet: {
@@ -71,6 +77,7 @@ export const TYPES: Record<SecretType, TypeInfo> = {
       "Cuidado con dos listas parecidas",
       "Las palabras de tu cartera son el secreto que guardas aquí. Las 12 palabras de Keyprism, que verás en el paso siguiente, son otras: la llave de la hoja.",
     ],
+    hasAccount: false,
     advice: "Introdúcelas en el orden numerado. No las escribas en una web ni se las leas a nadie.",
   },
   password: {
@@ -84,6 +91,7 @@ export const TYPES: Record<SecretType, TypeInfo> = {
       "Qué contraseña merece la pena",
       "La que abre las demás: el gestor de contraseñas, el correo principal o el disco del NAS.",
     ],
+    hasAccount: true,
     advice: "Respeta mayúsculas y signos.",
   },
   file: {
@@ -97,6 +105,7 @@ export const TYPES: Record<SecretType, TypeInfo> = {
       "Archivos",
       "Sirve para claves privadas, semillas de recuperación o notas. Un archivo de 3 KB ocupa varios códigos QR y habrá que leerlos todos para abrirlo.",
     ],
+    hasAccount: true,
     advice: "Cópialo y pégalo donde te lo pidan, o descárgalo como archivo.",
   },
 };

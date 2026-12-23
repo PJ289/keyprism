@@ -83,11 +83,15 @@ export async function escribirPalabras(page, palabras) {
   await huecos.nth(11).blur();
 }
 
-export async function anadir(page, { tipo, secreto, nombre, archivo }) {
+export async function anadir(page, { tipo, secreto, nombre, usuario, archivo }) {
   await page.locator(`.types label:has([value="${tipo}"])`).click();
-  if (archivo) await page.locator("#flow input[type=file]").setInputFiles(archivo);
-  else await page.fill("#sec", secreto);
+  if (archivo) {
+    await page.locator("#flow input[type=file]").setInputFiles(archivo);
+    // Al leerlo rellena el nombre; escribirlo a la vez mezclaría los dos.
+    await page.waitForFunction(() => document.querySelector("#nm").value);
+  } else await page.fill("#sec", secreto);
   if (nombre) await page.fill("#nm", nombre);
+  if (usuario) await page.fill("#acc", usuario);
   await boton(page, "Añadir a la hoja").click();
   await page.locator(".items .item, .item").first().waitFor();
 }

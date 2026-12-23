@@ -50,7 +50,7 @@ export function guard(name: ScreenName): ScreenName {
   if (name === "guardar-3" && !(g.combo && g.comboMode === "new")) return "guardar-2";
   if (name === "guardar-4" && needsCombo(g)) {
     if (!g.combo) return "guardar-2";
-    if (g.comboMode === "new" && !g.carded && !g.caps) return "guardar-3";
+    if (g.comboMode === "new" && g.card === "hand" && !g.carded && !g.caps) return "guardar-3";
   }
   if (name === "abrir-2" && !o.capsule) return "abrir-1";
   if (name === "abrir-3" && !(o.secret || o.expired || o.verified)) return o.capsule ? "abrir-2" : "abrir-1";
@@ -182,7 +182,7 @@ export function stepper(kind: keyof typeof STEPS, n: number): HTMLElement {
     if (!saving) return n < 3 && i === 1;
     if (g.encrypting) return false;
     if (i > 1 && !needsCombo(g)) return false;
-    return !(i === 3 && g.comboMode === "have");
+    return !(i === 3 && (g.comboMode === "have" || g.card === "file"));
   };
   if (!wide.matches) {
     let prev = n - 1;

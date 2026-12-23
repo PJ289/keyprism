@@ -101,14 +101,39 @@ tecleándola o pegando su código. No pide palabras, porque el nombre va sin
 cifrar (autenticado como AAD) y la cápsula se copia sin abrirla. Por eso
 sigue abriéndose con las palabras de su hoja original, y el papel lo avisa.
 
-La combinación maestra no se imprime nunca. En el mismo papel que las
-cápsulas, quien encontrara la hoja podría abrirla.
+Cada secreto puede llevar también un usuario o cuenta, para distinguir dos
+del mismo sitio. Va dentro del nombre (`Google · ana@ejemplo.com`), así que
+tampoco está cifrado y el formato de la cápsula no cambia.
+
+### La tarjeta de las 12 palabras
+
+Las 12 palabras no salen nunca en la hoja ni en los archivos que se guardan
+con ella: quien encontrara una sola cosa podría abrirlo todo. Se apuntan a
+mano o se piden en una tarjeta aparte de 85 × 55 mm, para imprimir o guardar
+en PDF (`keyprism-tarjeta-<código de hoja>.pdf`). Las palabras se pueden copiar
+del PDF.
+
+El navegador no dice si una descarga o una impresión se han cancelado. Por
+eso la casilla de la tarjeta se marca a mano y, mientras no se marque,
+Keyprism pregunta antes de borrar las palabras, cambiarlas por otras o cerrar
+la página, aunque ya se hayan tocado los secretos de la hoja.
+
+La tarjeta lleva el código de la hoja que abre, el mismo que va impreso
+arriba en la hoja, y los nombres de los secretos que quepan. No lleva ningún
+código sacado de las palabras, porque serviría para descartar candidatas a
+quien intentara adivinarlas.
+
+Al abrir una hoja, las palabras se escriben, se pegan todas en la primera
+casilla o se cargan de un archivo con «Cargar las palabras de un archivo»,
+que admite ese PDF y archivos de texto. Un PDF con las 12 palabras las
+contiene sin cifrar: si se queda en el mismo disco que los archivos de la
+hoja, el cifrado no protege nada.
 
 ## Desarrollo
 
 ```bash
 npm install          # instala todo el monorepo (workspaces npm)
-npm test              # tests unitarios de packages/core (vitest)
+npm test              # tests unitarios de packages/core y apps/web (vitest)
 npm run dev:web        # servidor de desarrollo de la PWA
 npm run build:web      # build de producción de la PWA (con Service Worker)
 ```
@@ -167,14 +192,28 @@ ordenador**, conectando el USB directamente a un móvil:
   del QR»: abre la cámara nativa del sistema y lee el código de la imagen,
   sin permiso a la página. La cámara en vivo solo existe si la PWA se sirve
   por HTTPS (o localhost).
-- **Copia en archivos**: la pantalla de la hoja recién hecha guarda cada
-  secreto, sin descifrar, como `keyprism-<código>.txt` y como un PNG por QR
-  (`keyprism-<código>-qr-1-de-8.png`). El código es el que va impreso junto
-  al nombre; el nombre del secreto no aparece en el del archivo, pero sí sin
-  cifrar dentro, como en el papel. El `.txt` se abre en «Pegar el código» >
-  «Elegir un archivo .txt», y tiene que llevar un solo secreto. Los PNG se
-  eligen con «Elegir imágenes guardadas», todos los de un secreto a la vez.
-  El PDF de la hoja no se puede volver a abrir en Keyprism.
+- **Copia en archivos**: la pantalla de la hoja recién hecha guarda, en un
+  ZIP o sueltos, el PDF de la hoja, un `.txt` y un PNG por QR de cada
+  secreto y un índice. La tarjeta no se incluye nunca. Los nombres llevan el
+  código impreso y un identificador que se puede cambiar o dejar vacío:
+
+  ```
+  keyprism-hoja-4F21B0.pdf
+  keyprism-8772D0-google-ana.txt
+  keyprism-8772D0-google-ana-qr.png
+  keyprism-indice-4F21B0.html
+  ```
+
+  El `.txt` se abre en «Pegar el código» > «Elegir un archivo .txt», y tiene
+  que llevar un solo secreto. Los PNG se eligen con «Elegir imágenes
+  guardadas», todos los de un secreto a la vez. El PDF de la hoja no se
+  puede cargar en Keyprism, pero sus líneas sí se pueden copiar y pegar.
+  Los nombres en otros alfabetos o con emojis van en el PDF como imagen, así
+  que se ven pero no se copian.
+- **Índice**: una página HTML con el nombre, el usuario, el código, la hoja y
+  la fecha de cada secreto. «Añadir a uno que ya tengo» lee un índice
+  anterior y descarga otro con los secretos de las dos hojas. No contiene
+  secretos ni palabras, pero dice qué cuentas hay guardadas.
 - **Recomendación de kit**: pincho USB dual USB-C + USB-A como pieza
   principal, más adaptador OTG y/o Lightning guardados en el mismo sobre
   que las papeletas impresas; copia adicional en microSD si aplica;

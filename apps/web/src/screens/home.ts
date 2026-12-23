@@ -3,7 +3,8 @@ import { el, icon, link, links, say, wide } from "../lib/dom.js";
 import { SCREENS, go, guard, resetOpen } from "../nav.js";
 import type { StageState } from "../stage/geometry.js";
 import { Stage } from "../stage/stage.js";
-import { type OpenMode, app, freshSave, secretsLabel } from "../state.js";
+import { type OpenMode, app, freshSave, onlyHere, secretsLabel } from "../state.js";
+import { cardWarning } from "./saveFiles.js";
 
 export function startOpen(mode: OpenMode, fromSave = false): void {
   resetOpen(mode);
@@ -78,6 +79,12 @@ SCREENS.inicio = () => {
     go("inicio", { push: false });
     say("Borrado");
   };
+  const warning = el("div");
+  const askDiscard = (): void => {
+    if (!onlyHere(g)) return discard();
+    warning.replaceChildren(cardWarning(g, { held: "La tengo, borrar todo", anyway: "Borrar todo igualmente", leave: discard }));
+    warning.scrollIntoView({ block: "center" });
+  };
   const door = (cls: string, name: string, title: string, text: string, onclick: () => void): HTMLElement =>
     el("button", { type: "button", class: "door " + cls, onclick }, icon(name), el("b", {}, title), el("span", {}, text));
 
@@ -106,8 +113,11 @@ SCREENS.inicio = () => {
         ),
         links(
           link("Comprobar una hoja", () => startOpen("check")),
-          pending ? link(`Borrar lo que estabas guardando (${secretsLabel(pending)})`, discard) : null
-        )
+          pending || onlyHere(g)
+            ? link(pending ? `Borrar lo que estabas guardando (${secretsLabel(pending)})` : "Borrar las palabras de la hoja que hiciste", askDiscard)
+            : null
+        ),
+        warning
       ),
     ],
     actions: [

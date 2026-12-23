@@ -23,19 +23,35 @@ async function hojaNueva(page, secretos) {
   return palabrasNuevas(page);
 }
 
+const TIPOS = { png: "image/png", txt: "text/plain", pdf: "application/pdf", html: "text/html", zip: "application/zip" };
+
+/** Los archivos de un ZIP sin comprimir, por su nombre. */
+function abrirZip(b) {
+  const dentro = {};
+  for (let i = 0; b.readUInt32LE(i) === 0x04034b50; ) {
+    const [largo, nombre, extra] = [b.readUInt32LE(i + 18), b.readUInt16LE(i + 26), b.readUInt16LE(i + 28)];
+    const datos = i + 30 + nombre + extra;
+    dentro[b.subarray(i + 30, i + 30 + nombre).toString().split("/").pop()] = b.subarray(datos, datos + largo);
+    i = datos + largo;
+  }
+  return dentro;
+}
+
 /** Pulsa un botón de guardar y devuelve los archivos que se descargan, listos para volver a elegirlos. */
 async function descargar(page, nombre, cuantos) {
   const llegadas = [];
   const apuntar = (d) => llegadas.push(d);
   page.on("download", apuntar);
-  await boton(page, nombre).click();
+  // Los botones de cada secreto están en un desplegable.
+  await page.locator("details.each:not([open]) summary").click({ timeout: 300 }).catch(() => {});
+  await (typeof nombre === "string" ? boton(page, nombre) : nombre).click();
   for (let i = 0; i < 150 && llegadas.length < cuantos; i++) await page.waitForTimeout(100);
   page.off("download", apuntar);
   comprobar(llegadas.length === cuantos, `se descargan ${cuantos} archivos y han llegado ${llegadas.length}`);
   return Promise.all(
     llegadas.map(async (d) => {
       const name = d.suggestedFilename();
-      return { name, mimeType: name.endsWith(".png") ? "image/png" : "text/plain", buffer: await readFile(await d.path()) };
+      return { name, mimeType: TIPOS[name.split(".").pop()], buffer: await readFile(await d.path()) };
     })
   );
 }
@@ -160,7 +176,7 @@ await lanzar({
       comprobar(texto === c.lineas.join("\n") + "\n", "el .txt lleva solo las líneas del papel");
       comprobar(!palabras.every((p) => texto.toLowerCase().includes(p)), "sin las 12 palabras");
       const nombres = [...txt, ...imagenes].map((f) => f.name);
-      comprobar(nombres.every((x) => /^keyprism-[0-9A-F]{6}(-qr(-\d+-de-\d+)?)?\.(txt|png)$/.test(x)), "el nombre no dice qué es: " + nombres);
+      comprobar(nombres.every((x) => /^keyprism-[0-9A-F]{6}-passbolt-(corta|larga)(-qr(-\d+-de-\d+)?)?\.(txt|png)$/.test(x)), "el nombre no dice qué es: " + nombres);
       comprobar(new Set(nombres).size === n + 1, "ningún nombre se repite");
       casos.push([txt, bytes, true], [imagenes.reverse(), bytes, false]);
     }
@@ -178,6 +194,282 @@ await lanzar({
       const [d] = await Promise.all([page.waitForEvent("download"), boton(page, "Guardar como archivo").click()]);
       comprobar(bytes.equals(await readFile(await d.path())), `${archivos[0].name} vuelve igual, byte a byte`);
     }
+  },
+
+  "tarjeta en PDF, de guardarla a volver a cargarla": async (page, { variante, context }) => {
+    if (variante.startsWith("archivo")) await context.setOffline(true);
+    await page.evaluate(() => (window.print = () => (window.impreso = document.querySelector("#print-root").innerHTML)));
+    await boton(page, /^Guardar/).first().click();
+    await anadir(page, { tipo: "password", secreto: "abc-123", nombre: "Google", usuario: "ana@ejemplo.com" });
+    await visible(page, "ana@ejemplo.com");
+    await boton(page, "Continuar").click();
+    await titulo(page, "Tus 12 palabras");
+    const palabras = await page.locator(".card li span").allTextContents();
+    await boton(page, "Prefiero la tarjeta en PDF").click();
+    await hojaLista(page);
+    const cierre = () => page.evaluate(() => !dispatchEvent(new Event("beforeunload", { cancelable: true })));
+    const [papel] = await leerPapel(page);
+    comprobar(papel.nombre === "Google · ana@ejemplo.com", "la hoja lleva el usuario: " + papel.nombre);
+    comprobar(!palabras.every((p) => papel.texto.includes(p)), "las palabras no salen en la hoja");
+
+    // Sin haber sacado la tarjeta no se borra nada.
+    await boton(page, "Terminar y borrar de este dispositivo").click();
+    await visible(page, "Aún no tienes la tarjeta");
+    await page.locator("#c-print").check();
+    comprobar(await cierre(), "cerrar la pestaña avisa mientras falta la tarjeta");
+    await boton(page, "Imprimir la tarjeta").click();
+    const impreso = await page.evaluate(() => window.impreso);
+    comprobar(palabras.every((p) => impreso.includes(p)), "la tarjeta impresa lleva las 12 palabras");
+    comprobar(!(await page.locator("#c-card").isChecked()), "imprimir puede cancelarse");
+    await page.evaluate(() => dispatchEvent(new Event("afterprint")));
+    await boton(page, "Imprimir la hoja").click();
+    comprobar(await page.evaluate(() => window.impreso.includes("Hoja Keyprism") && !window.impreso.includes("wcard")), "después se vuelve a imprimir la hoja");
+
+    const [pdf] = await descargar(page, boton(page.locator("#flow"), "Guardar la tarjeta en PDF"), 1);
+    comprobar(/^keyprism-tarjeta-[0-9A-F]{6}\.pdf$/.test(pdf.name) && pdf.buffer.subarray(0, 5).toString() === "%PDF-", pdf.name);
+    comprobar(!(await page.locator("#c-card").isChecked()), "la descarga puede cancelarse: no marca su casilla");
+    comprobar(await cierre(), "sin confirmarla, cerrar sigue avisando");
+    await boton(page, "Terminar y borrar de este dispositivo").click();
+    await visible(page, "¿Tienes ya la tarjeta?");
+    await page.locator("#c-card").check();
+    comprobar(!(await cierre()), "con la tarjeta y la hoja, cerrar no avisa");
+
+    await page.click("#home");
+    comprobar(!(await page.evaluate((p) => p.every((x) => document.querySelector("#print-root").textContent.includes(x)), palabras)), "las palabras no se quedan en lo que se imprime");
+    await boton(page, /^Abrir una hoja/).first().click();
+    await leerFotos(page, papel.fotos);
+    await titulo(page, "Hoja leída");
+    await boton(page, "Escribir las 12 palabras").click();
+    const cargar = page.locator("#flow label", { hasText: "Cargar las palabras de un archivo" }).locator("input");
+    await cargar.setInputFiles({ name: "nada.txt", mimeType: "text/plain", buffer: Buffer.from("lista de la compra") });
+    await page.locator("#flow .msg.bad").waitFor();
+    await cargar.setInputFiles(pdf);
+    await boton(page, "Abrir").click();
+    await page.locator("pre.raw", { hasText: "abc-123" }).waitFor();
+    await titulo(page, "Google · ana@ejemplo.com");
+  },
+
+  "la tarjeta pendiente no se pierde al volver atrás ni desde la portada": async (page) => {
+    await boton(page, /^Guardar/).first().click();
+    await anadir(page, { tipo: "password", secreto: "abc-123", nombre: "Google" });
+    await boton(page, "Continuar").click();
+    await titulo(page, "Tus 12 palabras");
+    await page.locator(".card li").nth(11).waitFor();
+    const palabras = await page.locator(".card li span").allTextContents();
+    await boton(page, "Prefiero la tarjeta en PDF").click();
+    await hojaLista(page);
+
+    // Dice que las ha apuntado, pero se va sin demostrarlo.
+    await page.goBack();
+    await titulo(page, "Tus 12 palabras");
+    await boton(page, "Ya las he apuntado").click();
+    await titulo(page, "Comprueba tu tarjeta");
+    await page.click("#home");
+    comprobar(await page.evaluate(() => !dispatchEvent(new Event("beforeunload", { cancelable: true }))), "cerrar sigue avisando");
+    await boton(page, /^Borrar lo que estabas guardando/).click();
+    await visible(page, "Aún no tienes la tarjeta");
+    await boton(page, /^Seguir con tu hoja/).first().click();
+    await hojaLista(page);
+    comprobar(!(await page.locator("#c-card").isChecked()), "la casilla de la tarjeta sigue ahí");
+    await boton(page, "Terminar y borrar de este dispositivo").click();
+    await visible(page, "Aún no tienes la tarjeta");
+
+    await descargar(page, boton(page.locator("#actions"), "Guardar la tarjeta en PDF"), 1);
+    comprobar(await page.evaluate(() => document.activeElement.id === "c-card"), "el botón desaparece y el foco pasa a la casilla");
+    await boton(page, "Terminar y borrar de este dispositivo").click();
+    await visible(page, "¿Tienes ya la tarjeta?");
+
+    // Al demostrar que las tiene, ya no hace falta que la saque Keyprism. Entre medias está la portada.
+    await page.goBack();
+    await boton(page, /^Borrar lo que estabas guardando/).waitFor();
+    await page.goBack();
+    await titulo(page, "Comprueba tu tarjeta");
+    for (const hueco of await page.locator(".ask .slot").all()) {
+      await hueco.locator("input").fill(palabras[Number(await hueco.getAttribute("data-i"))]);
+    }
+    await boton(page, "Comprobar").click();
+    await hojaLista(page);
+    comprobar(!(await page.locator("#c-card").count()), "sin casilla de tarjeta");
+    await boton(page, "Terminar y borrar de este dispositivo").click();
+    await boton(page, /^Guardar/).first().waitFor();
+  },
+
+  "pedir también el PDF no olvida que las palabras están apuntadas": async (page) => {
+    await hojaNueva(page, [{ tipo: "password", secreto: "abc-123", nombre: "Google" }]);
+    await page.goBack();
+    await titulo(page, "Comprueba tu tarjeta");
+    await page.goBack();
+    await titulo(page, "Tus 12 palabras");
+    await boton(page, "Prefiero la tarjeta en PDF").click();
+    await hojaLista(page);
+    await page.locator("#c-card").check();
+    await page.locator("#c-card").uncheck();
+    await boton(page, "Terminar y borrar de este dispositivo").click();
+    await boton(page, /^Guardar/).first().waitFor();
+  },
+
+  "tocar los secretos con la hoja hecha no deja perder las palabras": async (page) => {
+    const avisaAlCerrar = () => page.evaluate(() => !dispatchEvent(new Event("beforeunload", { cancelable: true })));
+    await boton(page, /^Guardar/).first().click();
+    await anadir(page, { tipo: "password", secreto: "abc-123", nombre: "Google" });
+    await boton(page, "Continuar").click();
+    await boton(page, "Prefiero la tarjeta en PDF").click();
+    await hojaLista(page);
+    const codigo = await page.locator("#flow .lead b").textContent();
+    await page.locator("#c-print").check();
+
+    await page.goBack();
+    await titulo(page, "Tus 12 palabras");
+    await page.goBack();
+    await boton(page, "Editar Google").click();
+    await boton(page, "Guardar cambios").click();
+    comprobar(await avisaAlCerrar(), "cerrar avisa tras editar");
+    await page.click("#home");
+    await boton(page, /^Borrar lo que estabas guardando/).click();
+    await visible(page, "Aún no tienes la tarjeta");
+
+    await boton(page, /^Seguir con tu hoja/).first().click();
+    await boton(page, "Quitar Google").click();
+    comprobar(await avisaAlCerrar(), "cerrar avisa sin ningún secreto");
+    await page.click("#home");
+    await boton(page, "Borrar las palabras de la hoja que hiciste").click();
+    await visible(page, "Aún no tienes la tarjeta");
+
+    // La tarjeta sale para la hoja que ya está hecha, aunque no quede nada en la lista.
+    const [tarjeta] = await descargar(page, boton(page, "Guardarla en PDF"), 1);
+    comprobar(tarjeta.name === `keyprism-tarjeta-${codigo}.pdf`, "es la de esa hoja: " + tarjeta.name);
+    await visible(page, "¿Tienes ya la tarjeta?");
+    comprobar(await page.evaluate(() => document.activeElement.textContent === "Guardarla otra vez en PDF"), "el foco sigue en el aviso");
+    await boton(page, "La tengo, borrar todo").click();
+    await boton(page, "Borrar las palabras de la hoja que hiciste").waitFor({ state: "detached" });
+    comprobar(!(await avisaAlCerrar()), "ya no hay nada que perder");
+  },
+
+  "cambiar las palabras con la hoja hecha pregunta si la tarjeta está pendiente": async (page) => {
+    await boton(page, /^Guardar/).first().click();
+    await anadir(page, { tipo: "password", secreto: "abc-123", nombre: "Google" });
+    await boton(page, "Continuar").click();
+    await page.locator(".card li").nth(11).waitFor();
+    const palabras = await page.locator(".card li span").allTextContents();
+    const vistas = async () => (await page.locator(".card li span").allTextContents()).join(" ");
+    await boton(page, "Prefiero la tarjeta en PDF").click();
+    await hojaLista(page);
+
+    // Marcar la casilla retira el aviso; desmarcarla lo deja como estaba.
+    await boton(page, "Terminar y borrar de este dispositivo").click();
+    await visible(page, "Aún no tienes la tarjeta");
+    await page.locator("#c-card").check();
+    comprobar(!(await page.locator("#flow .msg.bad").count()), "el aviso se va al marcar la casilla");
+    await page.locator("#c-card").uncheck();
+
+    await page.goBack();
+    await titulo(page, "Tus 12 palabras");
+    await boton(page, "Cambiar por otras").click();
+    await visible(page, "Aún no tienes la tarjeta");
+    comprobar((await vistas()) === palabras.join(" "), "las palabras siguen ahí");
+    await boton(page, "Ya tengo mis 12 palabras").click();
+    await titulo(page, "Tus 12 palabras");
+    await boton(page, "Cambiarlas igualmente").click();
+    await titulo(page, "Escribe tus 12 palabras");
+
+    const vieja = page.getByText("La hoja que hiciste antes no se abre con estas palabras");
+    comprobar(!(await vieja.count()), "sin palabras no hay nada que advertir");
+    await escribirPalabras(page, palabras);
+    await visible(page, "Las 12 palabras cuadran");
+    comprobar(!(await vieja.count()), "con las mismas palabras la hoja anterior vale");
+    await escribirPalabras(page, antiguas.palabras.combination.split(" "));
+    await vieja.waitFor();
+    await boton(page, "Crear la hoja").click();
+    await hojaLista(page);
+    await boton(page, "Terminar y borrar de este dispositivo").click();
+    await boton(page, /^Guardar/).first().waitFor();
+  },
+
+  "nombres largos, con punto medio y en otros alfabetos": async (page) => {
+    const usuario = "nombre.muy.largo.de.una.persona.con.varios.apellidos@departamento.empresa.ejemplo.com";
+    await hojaNueva(page, [
+      { tipo: "password", secreto: "uno-111", nombre: "Banco · Ahorro", usuario },
+      { tipo: "password", secreto: "dos-222", nombre: "Почта 🔑", usuario: "анна" },
+    ]);
+    const renglones = await page.evaluate(() => {
+      const r = document.createRange();
+      r.selectNodeContents(document.querySelector(".wcard p"));
+      return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size;
+    });
+    comprobar(renglones === 2, "los nombres ocupan dos líneas en la tarjeta: " + renglones);
+    const fila = page.locator(".files .item").first();
+    comprobar((await fila.locator("b").textContent()) === "Banco - Ahorro", "el nombre no se parte: " + (await fila.locator("b").textContent()));
+    comprobar((await fila.locator("small").first().textContent()) === usuario, "el usuario no se recorta: " + (await fila.locator("small").first().textContent()));
+
+    // El botón se desactiva mientras prepara el ZIP; con teclado hay que seguir donde se estaba.
+    const zip = boton(page, "Guardar todo en un ZIP");
+    await zip.focus();
+    const [z] = await descargar(page, zip, 1);
+    comprobar(await zip.evaluate((b) => b === document.activeElement), "el foco vuelve al botón");
+    const dentro = abrirZip(z.buffer);
+    const nombres = Object.keys(dentro);
+    comprobar(nombres.some((n) => n.endsWith("-почта-анна.txt")), "el identificador vale en cirílico: " + nombres);
+    const hoja = dentro[nombres.find((n) => n.endsWith(".pdf"))].toString("latin1");
+    comprobar(hoja.includes("/BM /Multiply"), "una línea dibujada no tapa la de encima");
+    comprobar(/\/Subtype \/Image/.test(hoja) && !hoja.includes("(?"), "lo que la fuente no tiene va dibujado");
+  },
+
+  "guardar todo en un ZIP o suelto, con identificador e índice": async (page, { context }) => {
+    const palabras = await hojaNueva(page, [
+      { tipo: "password", secreto: "uno-111", nombre: "Google", usuario: "ana@ejemplo.com" },
+      { tipo: "password", secreto: "dos-222", nombre: "Google", usuario: "<b>trabajo</b>@ejemplo.com" },
+    ]);
+    const codigos = (await page.locator(".files .item small", { hasText: /^Código/ }).allTextContents()).map((t) => t.slice(-6));
+    await page.locator("details.each summary").click();
+    const campo = page.locator(".tag input").first();
+    comprobar((await campo.inputValue()) === "google-ana", "el identificador sale del nombre y el usuario: " + (await campo.inputValue()));
+    await campo.fill("Google Personal / ñ");
+    await campo.blur();
+    const mio = await campo.inputValue();
+    comprobar(/^google-personal-[a-zñ]$/.test(mio), "se queda en letras que valen para un archivo: " + mio);
+
+    const [z] = await descargar(page, "Guardar todo en un ZIP", 1);
+    const dentro = abrirZip(z.buffer);
+    const sueltos = await descargar(page, "Guardar los archivos sueltos", Object.keys(dentro).length);
+    comprobar(sueltos.every((f) => dentro[f.name]?.equals(f.buffer)), "sueltos y en ZIP son los mismos: " + Object.keys(dentro) + " / " + sueltos.map((f) => f.name));
+    const nombres = Object.keys(dentro).sort();
+    comprobar(nombres.length === 6 && dentro[`keyprism-${codigos[0]}-${mio}.txt`] && dentro[`keyprism-${codigos[0]}-${mio}-qr.png`], "nombres: " + nombres);
+    const todo = Buffer.concat(Object.values(dentro)).toString("latin1") + Buffer.concat(Object.values(dentro)).toString();
+    comprobar(!palabras.every((p) => todo.includes(p)) && !todo.includes("uno-111"), "ni las palabras ni el secreto van dentro");
+
+    // El índice se lee como página, sin ejecutar lo que lleven los nombres, y se puede ampliar.
+    const indice = nombres.find((x) => x.endsWith(".html"));
+    const otra = await context.newPage();
+    await otra.setContent(dentro[indice].toString());
+    const texto = await otra.locator("body").innerText();
+    comprobar(["ana@ejemplo.com", "<b>trabajo</b>@ejemplo.com", ...codigos].every((x) => texto.includes(x)), "el índice lleva nombre, usuario y código: " + texto);
+    const viejo = dentro[indice].toString().replaceAll(codigos[0], "1234E5");
+    const elegir = page.locator("label", { hasText: "Añadir a uno que ya tengo" }).locator("input");
+    const [d] = await Promise.all([page.waitForEvent("download"), elegir.setInputFiles({ name: "viejo.html", mimeType: "text/html", buffer: Buffer.from(viejo) })]);
+    await otra.setContent((await readFile(await d.path())).toString());
+    comprobar((await otra.locator("tbody tr").count()) === 3, "el índice suma lo nuevo sin repetir lo que ya estaba");
+    await elegir.setInputFiles({ name: "otra.html", mimeType: "text/html", buffer: Buffer.from("<p>hola</p>") });
+    await visible(page, "no es un índice de Keyprism");
+    await otra.close();
+
+    // Del ZIP se vuelve a abrir, y también pegando las líneas numeradas del papel.
+    const txt = dentro[`keyprism-${codigos[0]}-${mio}.txt`];
+    const lineas = txt.toString().trim().split("\n").map((l, i) => `${i + 1} ${l}`);
+    await page.click("#home");
+    await boton(page, /^Abrir una hoja/).first().click();
+    await boton(page, "Pegar el código").click();
+    await page.fill("#code", [...lineas.filter((_, i) => i % 3 === 0), ...lineas.filter((_, i) => i % 3)].join("\n\n"));
+    await boton(page, "Leer el código").click();
+    await titulo(page, "Hoja leída");
+    await boton(page, "Escribir las 12 palabras").click();
+    // Pegar la tarjeta entera en cualquier hueco la reparte.
+    await page.locator("#flow .slot input").nth(4).evaluate((n, t) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text", t);
+      n.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, palabras.map((p, i) => `${i + 1}. ${p}`).join("\n"));
+    await boton(page, "Abrir").click();
+    await page.locator("pre.raw", { hasText: "uno-111" }).waitFor();
   },
 
   "elegir una imagen guardada sin pasar por la cámara": async (page, { variante }) => {
@@ -353,7 +645,7 @@ await lanzar({
     await anadir(page, { tipo: "password", secreto: "abc-123", nombre: "Wifi" });
     await boton(page, "Continuar").click();
     await palabrasNuevas(page);
-    await boton(page, "Imprimir o guardar PDF").click();
+    await boton(page, "Imprimir la hoja").click();
     comprobar(!(await page.locator("#c-print").isChecked()), "imprimir puede cancelarse");
     await boton(page, "Comprobar ahora").click();
     await leerFotos(page, [await foto(h.qr[0])]);

@@ -117,3 +117,6 @@ export const paint = (): Promise<void> =>
       })
     );
   });
+
+/** Un correo que no cabe se parte por la arroba y no por cualquier letra. */
+export const breakable = (text: string): (string | HTMLElement)[] => text.split(/(?=@)/).flatMap((t, i) => (i ? [el("wbr"), t] : [t]));

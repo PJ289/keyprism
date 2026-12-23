@@ -10,6 +10,7 @@ import {
   splitIntoQrChunks,
 } from "@keyprism/core";
 import QRCode from "qrcode";
+import { tagFor } from "./names.js";
 
 /** Un secreto ya cifrado y listo para imprimir. */
 export interface SheetCapsule {
@@ -25,6 +26,8 @@ export interface SheetCapsule {
   code: string;
   /** Viene de otra hoja: se abre con las palabras de aquella. */
   imported: boolean;
+  /** Identificador que se añade al nombre de sus archivos; puede quedar vacío. */
+  tag: string;
 }
 
 const hex = (b: Uint8Array): string =>
@@ -51,7 +54,8 @@ export async function packCapsule(raw: Uint8Array, imported: boolean): Promise<S
   const lines: string[] = [];
   for (let i = 0; i < groups.length; i += 4) lines.push(groups.slice(i, i + 4).join("-"));
   const hash = await hashOf(raw);
-  return { label: decodeCapsule(raw).label, raw, payloads: chunks, qr, lines, hash, code: hex(hash.slice(0, 3)), imported };
+  const { label } = decodeCapsule(raw);
+  return { label, raw, payloads: chunks, qr, lines, hash, code: hex(hash.slice(0, 3)), imported, tag: tagFor(label) };
 }
 
 export async function encryptSecret(secret: Uint8Array, combination: string, label: string): Promise<SheetCapsule> {

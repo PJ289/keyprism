@@ -210,7 +210,14 @@ textarea.in{min-height:112px;resize:vertical;font:400 0.9375rem/1.7 var(--f-m);f
 .item .acts{display:flex;gap:2px;margin-left:auto}
 .files .acts{flex-wrap:wrap;gap:8px}
 .files .btn{min-height:44px;padding:8px 14px;font-size:1rem}
-.files+div:empty{display:none}
+.pair{display:flex;flex-wrap:wrap;gap:10px}
+.pair .btn{flex:1 1 15rem}
+.pair+div:empty{display:none}
+.item .tag{flex:1 1 100%!important;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.tag label{font:400 0.8125rem var(--f-m);font-stretch:75%;color:var(--text-2)}
+.tag .in{flex:1 1 9rem;width:auto;min-width:0;min-height:44px;padding:8px 12px;font-size:1rem}
+.each>div{display:flex;flex-direction:column;gap:10px;padding-bottom:8px}
+
 .iconbtn{width:44px;height:44px;display:grid;place-items:center;border:0;background:transparent;border-radius:12px;cursor:pointer;transition:background var(--d1)}
 .iconbtn:active{transform:scale(.94)}
 @media (hover:hover){.iconbtn:hover{background:var(--s3)}}
@@ -307,6 +314,28 @@ textarea.in{min-height:112px;resize:vertical;font:400 0.9375rem/1.7 var(--f-m);f
 .sheet .where span{flex:1;border-bottom:.6pt solid #000}
 #print-root{display:none}
 
+/* tarjeta de las 12 palabras: 85 × 55 unidades, de 1 mm en papel y lo que quepa en pantalla */
+.wcard-box{container-type:inline-size;width:100%}
+.wcard{--u:min(1.35mm,calc(100cqw/85));width:calc(85*var(--u));height:calc(55*var(--u));padding:calc(4*var(--u)) calc(5*var(--u));display:flex;flex-direction:column;background:#fff;color:#000;border-radius:calc(2.5*var(--u));box-shadow:var(--shadow),0 0 0 1px var(--border);font:400 calc(2.3*var(--u))/1.25 var(--f-b);text-align:left;overflow:hidden}
+.wtop{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:.35pt solid #000;padding-bottom:calc(1.6*var(--u))}
+.wtop b,.wtop strong,.wtop small{display:block}
+.wtop b{font:600 calc(3*var(--u))/1.25 var(--f-t)}
+.wtop small{font-size:calc(2.1*var(--u));color:#444}
+.wtop>div+div{text-align:right}
+.wtop strong{font:600 calc(4.6*var(--u))/1 var(--f-t);letter-spacing:.02em}
+.wcard ol{flex:1;list-style:none;display:grid;grid-auto-flow:column;grid-template:repeat(4,1fr)/repeat(3,1fr);align-items:center;padding:calc(1*var(--u)) 0;border-bottom:.35pt solid #999}
+.wcard li{display:flex;align-items:baseline;gap:calc(1.5*var(--u));font:600 calc(3.8*var(--u))/1.1 var(--f-t);white-space:nowrap}
+.wcard li i{font:400 calc(2.4*var(--u)) var(--f-b);color:#444;width:calc(4*var(--u));text-align:right;flex:none}
+.wcard li span{transition:filter var(--d3)}
+.wcard.veil li span{filter:blur(calc(1.8*var(--u)));user-select:none}
+.wcard p{padding-top:calc(1.2*var(--u));overflow-wrap:anywhere}
+/* La letra con la que se mide el pie para que quepa en dos líneas, igual que en el PDF. */
+.wcard p:not(.wwarn){font-family:Helvetica,Arial,sans-serif}
+.wcard .wwarn{font-weight:600;padding-top:calc(.8*var(--u))}
+.cardpage{color:#000;font:400 9pt/1.4 var(--f-b)}
+.cardpage .wcard{--u:1mm;border-radius:0;box-shadow:none;outline:.4pt dashed #777}
+.cardpage>p{margin-top:4mm}
+
 /* abrir */
 .filebtn{position:relative}
 .filebtn input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;font-size:0}
@@ -378,7 +407,7 @@ textarea.in{min-height:112px;resize:vertical;font:400 0.9375rem/1.7 var(--f-m);f
 .words li i{font:400 0.875rem var(--f-b);color:var(--text-2);width:1.6em;text-align:right}
 .raw{font:500 1.1875rem/1.7 var(--f-m);font-stretch:80%;white-space:pre-wrap;overflow-wrap:anywhere;max-height:52vh;overflow:auto;user-select:all}
 /* La entrada del secreto deja puesto su `filter`: sin !important no se taparía. */
-.away :is(.secret,.card,.slots,.ask,.chips,#sec,#phrase){filter:blur(16px)!important}
+.away :is(.secret,.card,.wcard,.slots,.ask,.chips,#sec,#phrase){filter:blur(16px)!important}
 .timer{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .timer p{font-variant-numeric:tabular-nums}
 .ring{width:52px;height:52px;transform:rotate(-90deg);flex:none}

@@ -1,6 +1,8 @@
 import { $, el, wide } from "../lib/dom.js";
 import type { SheetCapsule } from "../lib/capsules.js";
-import { type SaveState, app, secretsLabel } from "../state.js";
+import { SHEET, howToRead } from "../lib/sheetText.js";
+import { type SaveState, app, secretsLabel, sheetData } from "../state.js";
+import { cardPage, cardWords } from "./card.js";
 
 /** Líneas por bloque en los secretos largos: cada bloque cabe entero en una página. */
 const BLOCK = 80;
@@ -18,7 +20,7 @@ function qrBox(svg: string): HTMLElement {
 }
 
 const origin = (c: SheetCapsule): HTMLElement | null =>
-  c.imported ? el("p", { class: "sub" }, el("b", {}, "De otra hoja: se abre con las palabras de su hoja original.")) : null;
+  c.imported ? el("p", { class: "sub" }, el("b", {}, SHEET.imported)) : null;
 
 function single(c: SheetCapsule): HTMLElement {
   return el(
@@ -30,7 +32,7 @@ function single(c: SheetCapsule): HTMLElement {
       {},
       el("h3", {}, c.label),
       origin(c),
-      el("p", { class: "sub" }, `Código ${c.code} · si el QR no se lee, teclea estas ${c.lines.length} líneas`),
+      el("p", { class: "sub" }, howToRead(c)),
       numbered(c.lines)
     )
   );
@@ -47,7 +49,7 @@ function long(c: SheetCapsule): HTMLElement {
     { class: "top" },
     el("h3", {}, c.label),
     origin(c),
-    el("p", { class: "sub" }, `Código ${c.code} · ocupa ${n} QR y hay que leerlos todos, en cualquier orden. Si no se leen, teclea las ${c.lines.length} líneas de debajo.`)
+    el("p", { class: "sub" }, howToRead(c))
   );
   // El nombre va con su primera fila de QR: suelto al pie de una página no se sabe de quién es lo siguiente.
   return el(
@@ -66,36 +68,48 @@ function buildSheet(g: SaveState, caps: SheetCapsule[]): HTMLElement {
     el(
       "header",
       { class: "sh" },
-      el("div", {}, el("h2", {}, "Hoja Keyprism"), el("p", {}, "No escribas aquí las 12 palabras. Guárdalas en otro sitio.")),
+      el("div", {}, el("h2", {}, SHEET.title), el("p", {}, SHEET.sub)),
       el("div", { class: "meta" }, el("div", {}, "Código de hoja ", el("b", {}, g.sheetCode)), el("div", {}, `Hecha el ${g.date} · ${secretsLabel(caps.length)}`))
     ),
     el(
       "div",
       { class: "finder" },
-      el(
-        "div",
-        {},
-        el("b", {}, "Si te has encontrado este papel"),
-        "Contiene claves cifradas de una persona. Por sí solo no permite abrir nada: faltan 12 palabras que no están aquí."
-      ),
-      el(
-        "div",
-        {},
-        el("b", {}, "Si tienes que abrirlo"),
-        "1. Busca la tarjeta con las 12 palabras. 2. Abre Keyprism en un móvil u ordenador (no necesita internet). 3. Pulsa «Abrir una hoja» y enséñale un QR a la cámara o hazle una foto.",
-        el("div", { class: "where" }, "Keyprism está en:", el("span"))
-      )
+      el("div", {}, el("b", {}, SHEET.found.title), SHEET.found.text),
+      el("div", {}, el("b", {}, SHEET.open.title), SHEET.open.text, el("div", { class: "where" }, SHEET.where, el("span")))
     ),
     caps.map((c) => (c.qr.length > 1 ? long(c) : single(c)))
   );
 }
 
+type Paper = "sheet" | "card";
+let paper: Paper = "sheet";
+
 /** Deja lista la copia que se imprime; sin hoja, se imprime un aviso en su lugar. */
 export function mountSheet(): void {
   const g = app.save;
-  $("#print-root").replaceChildren(...(g.caps ? [buildSheet(g, g.caps)] : []));
+  const words = cardWords(g);
+  const content = g.caps && (paper === "card" && words ? cardPage(words, sheetData(g, g.caps)) : buildSheet(g, g.caps));
+  $("#print-root").replaceChildren(...(content ? [content] : []));
   document.body.classList.toggle("no-sheet", !g.caps);
 }
+
+/** La copia que se imprime vuelve a ser la hoja, y las 12 palabras no se quedan en la página. */
+export function unmountCard(): void {
+  paper = "sheet";
+  mountSheet();
+}
+
+export function printPaper(what: Paper): void {
+  paper = what;
+  mountSheet();
+  window.print();
+}
+// No vale `afterprint`: hay navegadores que lo lanzan con la vista previa abierta y
+// vuelven a pedir el contenido. Tocar la página sí indica que el diálogo se cerró.
+// Con el diálogo abierto tampoco llegan movimientos del ratón ni de la rueda, y en Android la página está oculta.
+const backToSheet = (): void => void (paper = "sheet");
+for (const e of ["pointerdown", "keydown", "pointermove", "wheel"]) addEventListener(e, backToSheet, { capture: true, passive: true });
+document.addEventListener("visibilitychange", () => document.hidden || backToSheet());
 
 /** Vista previa a escala; con más de una página se desplaza por dentro. */
 export function sheetPreview(g: SaveState, caps: SheetCapsule[]): HTMLElement {

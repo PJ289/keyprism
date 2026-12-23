@@ -10,7 +10,7 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "npm run test --workspace=@keyprism/core",
+    "test": "npm run test --workspace=@keyprism/core && npm run test --workspace=@keyprism/web",
     "build:web": "npm run build --workspace=@keyprism/web",
     "build:standalone": "npm run build:standalone --workspace=@keyprism/web",
     "dev:web": "npm run dev --workspace=@keyprism/web",
