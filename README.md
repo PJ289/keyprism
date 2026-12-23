@@ -1,10 +1,14 @@
 # Keyprism
 
 Cifra claves de recuperación (BitLocker, claves privadas Passbolt, códigos
-de respaldo 2FA...) en **cápsulas** imprimibles, descifrables offline con
-una única **combinación maestra** memorizada. Todo el cálculo ocurre en el
-dispositivo — no hay backend, no hay red, no hay servidor en ningún punto
-del flujo.
+de respaldo 2FA...) en una hoja imprimible, que se abre sin conexión con
+**12 palabras** apuntadas en una tarjeta aparte. Con solo una de las dos
+cosas no se lee nada. Todo el cálculo ocurre en el dispositivo: no hay
+backend ni red en ningún punto del flujo.
+
+En este documento, cada secreto cifrado es una **cápsula** y las 12 palabras
+son la **combinación maestra**; la interfaz dice «la hoja» y «las 12
+palabras».
 
 ## Por qué existe
 
@@ -35,10 +39,21 @@ packages/core/   TypeScript puro, sin DOM: formato de cápsula, wrapper
                  criptográfico (libsodium-wrappers-sumo), códecs
                  Base45/Base32, troceado multi-QR. Es el motor que
                  reutilizan tanto la PWA como el export standalone.
-apps/web/        PWA (Vite): flujo de creación, flujo de descifrado
-                 (cámara + pegar/subir), Service Worker offline, y el
-                 exportador a un único .html autocontenido.
+apps/web/        PWA (Vite, sin framework): guardar, abrir y comprobar una
+                 hoja, Service Worker offline y el exportador a un único
+                 .html autocontenido.
 ```
+
+En `apps/web/src`, `screens/` tiene las pantallas, `stage/` el prisma y sus
+animaciones, `state.ts` el estado y `nav.ts` el paso de una pantalla a otra.
+El sistema visual está en [`DESIGN.md`](DESIGN.md).
+
+### Versión animada y versión ligera
+
+Cada build genera dos páginas con el mismo código: `index.html`, con el
+prisma animado, y `ligera.html`, sin ninguna animación. La animada respeta
+la preferencia de movimiento reducido del sistema y tiene un botón para
+quitar las animaciones. Las hojas son iguales y se abren con cualquiera.
 
 ### Esquema criptográfico
 
@@ -52,10 +67,11 @@ apps/web/        PWA (Vite): flujo de creación, flujo de descifrado
 - **Librería**: `libsodium-wrappers-sumo` (WASM, auditada). Se usa la
   variante *sumo* porque `crypto_pwhash` (Argon2id) no está incluido en el
   build mínimo de libsodium-wrappers.
-- **Combinación maestra**: mnemonic tipo diceware/BIP39 en español (12
-  palabras, ~128 bits) por defecto, o una frase propia con relleno
-  automático de palabras aleatorias hasta cubrir un suelo de ~80 bits de
-  entropía estimada. La estimación de la frase propia es pesimista a
+- **Combinación maestra**: mnemonic BIP39 en español (12 palabras,
+  128 bits). La interfaz solo crea hojas así, pero abre también las
+  antiguas hechas con una frase propia, que `packages/core` completaba con
+  palabras aleatorias hasta un suelo de ~80 bits de entropía estimada. La
+  estimación de la frase propia es pesimista a
   propósito: cada palabra distinta cuenta como mucho 6 bits y las
   repetidas no suman, porque sin diccionario no se distingue una palabra
   corriente de una cadena aleatoria. En la práctica casi toda frase propia
@@ -75,24 +91,18 @@ apps/web/        PWA (Vite): flujo de creación, flujo de descifrado
 
 ### Varios secretos en una misma hoja / importar cápsulas existentes
 
-La vista "Crear" admite una lista de secretos en vez de uno solo: cada uno
-tiene su propia etiqueta y su propia cápsula (salt/nonce propios), pero
-todos comparten la **misma combinación maestra** introducida una vez en el
-paso 2. Al crear, se genera una única hoja imprimible con el QR (o QRs, si
-algún secreto necesita trocearse) y el respaldo en texto de cada cápsula
-colocados en cuadrícula, para aprovechar el papel en vez de imprimir una
-hoja por secreto.
+Una hoja admite varios secretos. Cada uno tiene su nombre, su QR (o varios,
+si no cabe en uno), sus líneas de texto para teclearlo y su propia sal y
+nonce, y todos se abren con las mismas 12 palabras. El límite es de 12 KB por
+secreto: ocupa 24 QR y 1.237 líneas, y sale en unas 7 páginas.
 
-También se puede **importar** una cápsula ya creada (pegando su código o
-subiendo el `.txt` de respaldo) para combinarla en la misma hoja junto a
-secretos nuevos — por ejemplo, si ya tenías impresa la cápsula de
-BitLocker y ahora quieres añadir la de Passbolt en el mismo papel. Importar
-no necesita la combinación maestra: la etiqueta va sin cifrar (autenticada
-como AAD) dentro de la cápsula, así que se puede leer y volver a maquetar
-sin descifrar el secreto. La combinación maestra deliberadamente **no** se
-imprime nunca en la hoja (ni la de las cápsulas nuevas ni, por supuesto, la
-de las importadas) — mezclarla con el papel rompería el modelo de dos
-factores.
+«Traer un secreto de otra hoja» copia una cápsula ya hecha, leyendo su QR,
+tecleándola o pegando su código. No pide palabras, porque el nombre va sin
+cifrar (autenticado como AAD) y la cápsula se copia sin abrirla. Por eso
+sigue abriéndose con las palabras de su hoja original, y el papel lo avisa.
+
+La combinación maestra no se imprime nunca. En el mismo papel que las
+cápsulas, quien encontrara la hoja podría abrirla.
 
 ## Desarrollo
 
@@ -107,37 +117,38 @@ Build del export standalone (un único `.html` para el USB de emergencia):
 
 ```bash
 npm run build:standalone
-# genera apps/web/dist-standalone/index.html
+# genera index.html y ligera.html en apps/web/dist-standalone/
 ```
 
 Regenéralo siempre antes de copiarlo al USB: `dist-standalone/` no está en
 git y se queda con la versión de la última vez que se generó.
 
-### Smoke tests con navegador real (Playwright)
+### Pruebas con navegador
 
-No forman parte de `npm test` (requieren un navegador Chromium instalado
-vía `npx playwright install chromium` y, según el caso, un servidor
-levantado). Verifican en runtime real cosas que el typecheck/vitest no
-cubren: carga del WASM de libsodium, generación/lectura de QR, y el
-requisito de "cero peticiones de red" del export standalone.
+Van aparte de `npm test` porque necesitan Chromium
+(`npx playwright install chromium`) y, para la cámara, `ffmpeg`.
 
 ```bash
-cd apps/web
-npm run build && npm run preview -- --port 4173 &   # para e2e-smoke*.mjs
-node e2e-smoke.mjs         # flujo crear→descifrar (un secreto)
-node e2e-smoke-batch.mjs   # lote de varios secretos, importar cápsula, aislamiento de impresión
-
-npm run build:standalone
-node e2e-smoke-file.mjs   # abre dist-standalone/index.html vía file://
-
-npm run build && npm run preview -- --port 4174 &   # para el test offline
-node e2e-smoke-pwa-offline.mjs   # confirma que el Service Worker cachea todo
+npm run test:web    # compila y pasa todas, en escritorio y a 375 px
 ```
+
+En `apps/web/e2e/`:
+
+- `flujo.mjs`: guardar, comprobar, abrir y traer secretos en las cuatro
+  variantes (web y archivo, animada y ligera). Lee los QR tal como salen en
+  la hoja y abre tres hojas hechas con la versión anterior
+  (`hojas-antiguas.json`). Falla ante cualquier error de consola o petición
+  a la red. `node e2e/flujo.mjs "importar"` pasa solo los casos con ese
+  texto, `PANTALLA=375x740` cambia el tamaño y `CAPTURAS=<carpeta>` guarda
+  una captura de cada fallo.
+- `camara.mjs`: lectura en vivo con un vídeo que hace de cámara.
+- `offline.mjs`: guarda y abre un secreto con el servidor apagado.
 
 ## Kit físico de emergencia (USB + papeles, sin PC)
 
-El export standalone (`dist-standalone/index.html`) está pensado para
-guardarse en un USB junto a las cápsulas impresas, y poder abrirse **sin
+El export standalone (`dist-standalone/index.html`, o `ligera.html` si el
+móvil es lento) está pensado para
+guardarse en un USB junto a la hoja impresa, y poder abrirse **sin
 ordenador**, conectando el USB directamente a un móvil:
 
 - **Android**: la mayoría soporta USB-OTG (USB-C directo en móviles
@@ -156,6 +167,14 @@ ordenador**, conectando el USB directamente a un móvil:
   del QR»: abre la cámara nativa del sistema y lee el código de la imagen,
   sin permiso a la página. La cámara en vivo solo existe si la PWA se sirve
   por HTTPS (o localhost).
+- **Copia en archivos**: la pantalla de la hoja recién hecha guarda cada
+  secreto, sin descifrar, como `keyprism-<código>.txt` y como un PNG por QR
+  (`keyprism-<código>-qr-1-de-8.png`). El código es el que va impreso junto
+  al nombre; el nombre del secreto no aparece en el del archivo, pero sí sin
+  cifrar dentro, como en el papel. El `.txt` se abre en «Pegar el código» >
+  «Elegir un archivo .txt», y tiene que llevar un solo secreto. Los PNG se
+  eligen con «Elegir imágenes guardadas», todos los de un secreto a la vez.
+  El PDF de la hoja no se puede volver a abrir en Keyprism.
 - **Recomendación de kit**: pincho USB dual USB-C + USB-A como pieza
   principal, más adaptador OTG y/o Lightning guardados en el mismo sobre
   que las papeletas impresas; copia adicional en microSD si aplica;
@@ -168,12 +187,11 @@ ordenador**, conectando el USB directamente a un móvil:
   directamente en el JavaScript del build (no se hace ningún `fetch` de un
   `.wasm` aparte), así que abrir el archivo vía `file://` — con o sin
   conexión — funciona igual que servido por HTTP. Esto está verificado
-  automáticamente en `e2e-smoke-file.mjs` (navega con la red del contexto
-  del navegador completamente deshabilitada y confirma cero peticiones de
-  red).
+  automáticamente en `e2e/flujo.mjs`, que falla si la página pide algo
+  fuera de sí misma.
 - Descartado para v1 (evaluado, no construido): imprimir la app entera
-  como secuencia de QR para no depender de ningún USB — el bundle actual
-  (~735 KB) exigiría demasiados QR para ser práctico. Revisable en v2 si
+  como secuencia de QR para no depender de ningún USB — el archivo actual
+  (~1 MB) exigiría demasiados QR para ser práctico. Revisable en v2 si
   interesa un fallback 100% papel sin USB.
 
 ## Revisión de seguridad
@@ -189,18 +207,17 @@ tests de regresión en `packages/core/test/`.
 
 ## Limitaciones conocidas / trabajo futuro
 
-- El bundle de la PWA (~735 KB, ~263 KB gzip) es grande porque
+- El JavaScript de la PWA (~800 KB, ~290 KB gzip) es grande porque
   `libsodium-wrappers-sumo` incluye toda la superficie de libsodium, no
   solo Argon2id + XChaCha20-Poly1305. Se podría reducir con un build WASM
   a medida, pero no es prioritario para un uso puntual (crear/descifrar
   unas pocas cápsulas), no una app de uso continuo.
-- El KDF (Argon2id) corre en el hilo principal — para el perfil "estándar"
-  es rápido (~cientos de ms), pero el perfil "alta" podría notarse como un
-  breve bloqueo de la UI. Pendiente: mover a un Web Worker si se nota en
-  dispositivos de gama baja.
-- Iconos del manifest son un SVG placeholder — falta un PNG real para
-  mejor compatibilidad con "Añadir a pantalla de inicio" en Android/iOS
-  más antiguos.
+- El KDF (Argon2id) corre en el hilo principal: la interfaz se queda quieta
+  mientras cifra o abre, unos cientos de milisegundos por secreto en un
+  ordenador y más en un móvil de gama baja. Pendiente: moverlo a un Web
+  Worker.
+- Sin probar en iPhone ni Android reales, en Safari, en Firefox ni sobre
+  papel impreso; las pruebas usan Chromium.
 - Ideas evaluadas y explícitamente diferidas: Shamir Secret Sharing
   (k-de-n papeles), modos de combinación maestra alternativos
   (frase-plantilla tipo historia, secuencia de emojis), rotación de la

@@ -15,6 +15,10 @@ import { wordlist as spanishWordlist } from "@scure/bip39/wordlists/spanish";
 import { ensureSodiumReady } from "./crypto.js";
 import { base32Encode, formatForPrint } from "./codec/base32Crockford.js";
 
+/** Las 2048 palabras posibles, con sus tildes y en NFC, para autocompletar.
+ * La librería las trae en NFKD, que en pantalla y al comparar da problemas. */
+export const SPANISH_WORDS: readonly string[] = spanishWordlist.map((w) => w.normalize("NFC"));
+
 export const ENTROPY_FLOOR_BITS = 80;
 const BITS_PER_WORDLIST_WORD = Math.log2(spanishWordlist.length);
 

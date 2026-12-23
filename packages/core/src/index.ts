@@ -30,6 +30,7 @@ export {
   combinationCandidates,
   verifyChecksumDisplay,
   ENTROPY_FLOOR_BITS,
+  SPANISH_WORDS,
   type MasterCombination,
   type ComboMode,
 } from "./combo.js";

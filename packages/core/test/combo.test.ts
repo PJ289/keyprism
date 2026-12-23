@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ENTROPY_FLOOR_BITS,
+  SPANISH_WORDS,
   buildCustomCombination,
   combinationCandidates,
   estimateCustomPhraseEntropyBits,
@@ -126,5 +127,19 @@ describe("combinationCandidates (lo tecleado al descifrar)", () => {
 
   it("una frase propia solo se recorta", () => {
     expect(combinationCandidates("  Mi Frase  propia ")).toEqual(["Mi Frase  propia"]);
+  });
+});
+
+describe("SPANISH_WORDS", () => {
+  it("son 2048, en NFC y distintas aunque se escriban sin tildes", () => {
+    expect(SPANISH_WORDS).toHaveLength(2048);
+    expect(SPANISH_WORDS.every((w) => w === w.normalize("NFC"))).toBe(true);
+    const bare = SPANISH_WORDS.map((w) => w.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+    expect(new Set(bare).size).toBe(2048);
+  });
+
+  it("incluye todas las que salen en una combinación nueva", async () => {
+    const { combination } = await generateDicewareCombination();
+    for (const w of combination.normalize("NFC").split(" ")) expect(SPANISH_WORDS).toContain(w);
   });
 });

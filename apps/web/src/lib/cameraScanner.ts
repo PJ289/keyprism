@@ -3,10 +3,14 @@
 // jsQR (JS puro, sin red ni WASM) sobre un <canvas> oculto.
 import jsQR from "jsqr";
 
-/** Lado mayor del frame que se pasa a jsQR. Decodificar 1080p en cada
- * requestAnimationFrame satura el hilo principal en móvil y deja el
+/** Lado mayor del fotograma entero que se pasa a jsQR. Decodificar 1080p en
+ * cada requestAnimationFrame satura el hilo principal en móvil y deja el
  * <video> en negro (el compositor no llega a pintar el preview). */
-const MAX_SCAN_SIDE = 480;
+const MAX_FULL_SIDE = 480;
+/** Lado mayor del recorte central. A 480 px, un QR denso que no llena el
+ * encuadre se queda con unos 2 px por módulo y no se lee; el recorte
+ * conserva el detalle justo donde el visor pide ponerlo. */
+const MAX_CENTER_SIDE = 640;
 
 const STREAM_ATTEMPTS: MediaStreamConstraints[] = [
   { audio: false, video: { facingMode: { ideal: "environment" } } },
@@ -76,6 +80,8 @@ async function requestCameraStream(): Promise<MediaStream> {
       return await navigator.mediaDevices.getUserMedia(constraints);
     } catch (err) {
       lastError = err;
+      // Con el permiso denegado, insistir solo repite la pregunta.
+      if (err instanceof DOMException && err.name === "NotAllowedError") break;
     }
   }
   throw friendlyCameraError(lastError);
@@ -84,7 +90,9 @@ async function requestCameraStream(): Promise<MediaStream> {
 export class CameraScanner {
   private stream: MediaStream | null = null;
   private rafId: number | null = null;
-  private frameSkip = 0;
+  private center = false;
+  private nextScan = 0;
+  private run = 0;
   private lastDetected = "";
   private readonly canvas = document.createElement("canvas");
   private readonly ctx: CanvasRenderingContext2D;
@@ -119,20 +127,30 @@ export class CameraScanner {
     }
 
     prepareVideoElement(this.video);
+    const run = ++this.run;
 
     try {
-      this.stream = await requestCameraStream();
+      const stream = await requestCameraStream();
+      // Se ha parado mientras el navegador pedía permiso: la cámara no puede
+      // quedarse encendida sin nadie que la apague.
+      if (run !== this.run) {
+        stream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
+      this.stream = stream;
       this.video.srcObject = this.stream;
       await waitForMetadata(this.video);
       // Tras el diálogo de permisos iOS pierde el "user gesture"; muted +
       // playsinline es lo que permite que play() siga funcionando.
       await this.video.play();
     } catch (err) {
+      if (run !== this.run) return false;
       this.stop();
       this.onError?.(friendlyCameraError(err));
       return false;
     }
 
+    if (run !== this.run) return false;
     this.tick();
     return true;
   }
@@ -146,22 +164,28 @@ export class CameraScanner {
     const vh = this.video.videoHeight;
     if (!vw || !vh) return;
 
-    // Un frame de cada dos: deja margen al compositor para pintar el preview.
-    this.frameSkip = (this.frameSkip + 1) % 2;
-    if (this.frameSkip !== 0) return;
+    const started = performance.now();
+    if (started < this.nextScan) return;
 
-    const scale = Math.min(1, MAX_SCAN_SIDE / Math.max(vw, vh));
-    const w = Math.max(1, Math.round(vw * scale));
-    const h = Math.max(1, Math.round(vh * scale));
+    // Se alternan el fotograma entero y su cuadrado central.
+    this.center = !this.center;
+    const sw = this.center ? Math.min(vw, vh) : vw;
+    const sh = this.center ? sw : vh;
+    const scale = Math.min(1, (this.center ? MAX_CENTER_SIDE : MAX_FULL_SIDE) / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * scale));
+    const h = Math.max(1, Math.round(sh * scale));
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
     }
-    this.ctx.drawImage(this.video, 0, 0, w, h);
+    this.ctx.drawImage(this.video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, w, h);
     const frame = this.ctx.getImageData(0, 0, w, h);
     const code = jsQR(frame.data, frame.width, frame.height, {
       inversionAttempts: "dontInvert",
     });
+    // Tanto descanso como trabajo: en un móvil lento el preview sigue fluido.
+    const ended = performance.now();
+    this.nextScan = ended + (ended - started);
     if (code?.data && code.data !== this.lastDetected) {
       this.lastDetected = code.data;
       this.onDetect(code.data);
@@ -169,6 +193,7 @@ export class CameraScanner {
   };
 
   stop(): void {
+    this.run++;
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.rafId = null;
     this.lastDetected = "";

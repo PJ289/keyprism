@@ -10,8 +10,8 @@
     "build:standalone": "vite build --config vite.standalone.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test:smoke": "node e2e-smoke.mjs",
-    "test:smoke:batch": "node e2e-smoke-batch.mjs"
+    "test:e2e": "npm run build && npm run build:standalone && node e2e/flujo.mjs && node e2e/camara.mjs && node e2e/offline.mjs",
+    "test:e2e:movil": "PANTALLA=375x740 node e2e/flujo.mjs"
   },
   "dependencies": {
     "@keyprism/core": "*",
